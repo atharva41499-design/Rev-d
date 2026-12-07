@@ -1,0 +1,6 @@
+{
+  "name": "Cutaway Engine Lab",
+  "description": "Interactive mechanical cutaway simulations that let you rev, slow-mo, and inspect how rotary, piston, boxer, and radial engines work.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
