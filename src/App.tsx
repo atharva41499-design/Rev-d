@@ -7,7 +7,16 @@ import {
 } from './engines/catalog';
 import { getEngineLiveSummary, normalizeAngle } from './engines/kinematics';
 import { EngineAudioSynth } from './engines/audio';
-import { EngineStage, SPEED_PRESETS, SpeedPreset } from './components/EngineStage';
+import {
+  getEnginePresentationData,
+  getStepAtAngle,
+} from './engines/presentationCatalog';
+import {
+  EngineStage,
+  PresentationSpeed,
+  SPEED_PRESETS,
+  SpeedPreset,
+} from './components/EngineStage';
 import { EngineGuidePanel } from './components/EngineGuidePanel';
 import { EngineSelectorBar, isTechCompatible } from './components/EngineSelectorBar';
 import { TransmissionId } from './transmissions/catalog';
@@ -39,6 +48,17 @@ export default function App() {
   const [speedPreset, setSpeedPreset] = useState<SpeedPreset>(SPEED_PRESETS[1]);
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [engineSelectedPart, setEngineSelectedPart] = useState<string | null>(null);
+
+  // Interactive Engine Presentation Mode state
+  const [presentationActive, setPresentationActive] = useState<boolean>(false);
+  const [presentationStepIdx, setPresentationStepIdx] = useState<number>(0);
+  const [presentationSpeed, setPresentationSpeed] = useState<PresentationSpeed>(1);
+  const [presentationJumpNonce, setPresentationJumpNonce] = useState<number>(0);
+
+  const presentationBundle = useMemo(
+    () => getEnginePresentationData(engineId, techId),
+    [engineId, techId]
+  );
 
   // Transmission Lab preserved state
   const [txId, setTxId] = useState<TransmissionId>('manual');
@@ -93,16 +113,24 @@ export default function App() {
   const handleSelectEngine = useCallback(
     (nextId: EngineId) => {
       const nextSpec = getEngineSpec(nextId);
+      const nextTech = isTechCompatible(nextSpec, techId) ? techId : 'na';
       setEngineId(nextId);
       setEngineSelectedPart(null);
       setRpm(nextSpec.idleRpm);
       setThrottle(0);
-      setAngleDeg(nextSpec.phases[0]?.angleDeg ?? 0);
+      if (presentationActive) {
+        const nextBundle = getEnginePresentationData(nextId, nextTech);
+        setPresentationStepIdx(0);
+        setPresentationJumpNonce((n) => n + 1);
+        setAngleDeg(nextBundle.steps[0]?.startAngleDeg ?? 0);
+      } else {
+        setAngleDeg(nextSpec.phases[0]?.angleDeg ?? 0);
+      }
       if (!isTechCompatible(nextSpec, techId)) {
         setTechId('na');
       }
     },
-    [techId]
+    [techId, presentationActive]
   );
 
   const handleSyncHud = useCallback((nextAngle: number, nextRpm: number) => {
@@ -120,10 +148,18 @@ export default function App() {
 
   const handleJumpToAngle = useCallback(
     (targetDeg: number) => {
+      const norm = normalizeAngle(targetDeg, spec.cycleDegrees);
+      if (presentationActive) {
+        const stepIdx = getStepAtAngle(presentationBundle.steps, norm, spec.cycleDegrees);
+        setPresentationStepIdx(stepIdx);
+        setPresentationJumpNonce((n) => n + 1);
+        setAngleDeg(presentationBundle.steps[stepIdx]?.startAngleDeg ?? norm);
+        return;
+      }
       setIsPlaying(false);
-      setAngleDeg(normalizeAngle(targetDeg, spec.cycleDegrees));
+      setAngleDeg(norm);
     },
-    [spec.cycleDegrees]
+    [spec.cycleDegrees, presentationActive, presentationBundle.steps]
   );
 
   const handleResetEngine = useCallback(() => {
@@ -133,6 +169,40 @@ export default function App() {
     setSpeedPreset(SPEED_PRESETS[1]);
     setAngleDeg(spec.phases[0]?.angleDeg ?? 0);
   }, [spec.idleRpm, spec.phases]);
+
+  const handleStartPresentation = useCallback(() => {
+    setPresentationActive(true);
+    setPresentationStepIdx(0);
+    setPresentationJumpNonce((n) => n + 1);
+    setEngineSelectedPart(null);
+    setIsPlaying(true);
+    setThrottle(0);
+    setAngleDeg(presentationBundle.steps[0]?.startAngleDeg ?? 0);
+  }, [presentationBundle.steps]);
+
+  const handleExitPresentation = useCallback(() => {
+    setPresentationActive(false);
+  }, []);
+
+  const handleSelectPresentationStep = useCallback(
+    (rawIdx: number) => {
+      const steps = presentationBundle.steps;
+      if (steps.length === 0) return;
+      const safeIdx = ((rawIdx % steps.length) + steps.length) % steps.length;
+      setPresentationStepIdx(safeIdx);
+      setPresentationJumpNonce((n) => n + 1);
+      setAngleDeg(steps[safeIdx].startAngleDeg);
+    },
+    [presentationBundle.steps]
+  );
+
+  const handleRestartPresentation = useCallback(() => {
+    const startDeg = presentationBundle.steps[0]?.startAngleDeg ?? 0;
+    setPresentationStepIdx(0);
+    setPresentationJumpNonce((n) => n + 1);
+    setIsPlaying(true);
+    setAngleDeg(startDeg);
+  }, [presentationBundle.steps]);
 
   // Transmission callbacks
   const handleSelectTransmission = useCallback((id: TransmissionId) => {
@@ -308,6 +378,17 @@ export default function App() {
                   onThrottleChange={setThrottle}
                   selectedComponentId={engineSelectedPart}
                   onSelectComponent={setEngineSelectedPart}
+                  presentationBundle={presentationBundle}
+                  presentationActive={presentationActive}
+                  presentationStepIdx={presentationStepIdx}
+                  presentationSpeed={presentationSpeed}
+                  presentationJumpNonce={presentationJumpNonce}
+                  onStartPresentation={handleStartPresentation}
+                  onExitPresentation={handleExitPresentation}
+                  onSelectPresentationStep={handleSelectPresentationStep}
+                  onRestartPresentation={handleRestartPresentation}
+                  onChangePresentationSpeed={setPresentationSpeed}
+                  onAutoAdvancePresentationStep={setPresentationStepIdx}
                 />
               </div>
               <div className="lg:col-span-4">
@@ -320,6 +401,8 @@ export default function App() {
                   onJumpToAngle={handleJumpToAngle}
                   selectedComponentId={engineSelectedPart}
                   onSelectComponent={setEngineSelectedPart}
+                  presentationActive={presentationActive}
+                  onStartPresentation={handleStartPresentation}
                 />
               </div>
             </div>

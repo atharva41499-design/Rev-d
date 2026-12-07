@@ -36,6 +36,15 @@ import {
   registerRectHit,
 } from '../types/components';
 
+import type { PresentationStep } from './presentationCatalog';
+
+export interface PresentationRenderState {
+  step: PresentationStep;
+  progress: number;
+  techId: EngineTechId;
+  isDiesel: boolean;
+}
+
 export interface RenderContextState {
   engineId: EngineId;
   techId?: EngineTechId;
@@ -48,10 +57,12 @@ export interface RenderContextState {
   hitRegions?: CanvasHitRegion[];
   selectedComponentId?: string | null;
   hoveredComponentId?: string | null;
+  presentation?: PresentationRenderState | null;
 }
 
 let activeBaseInv: DOMMatrix | null = null;
 let activeHitRegions: CanvasHitRegion[] | undefined;
+let activeTechId: EngineTechId = 'na';
 
 function hitRect(
   ctx: CanvasRenderingContext2D,
@@ -410,6 +421,38 @@ function drawSparkArc(
 ): void {
   if (intensity <= 0.05) return;
   ctx.save();
+
+  if (activeTechId === 'diesel') {
+    // Compression auto-ignition: pressurized atomized diesel mist fan + thermal flash (no spark arc)
+    const bloom = ctx.createRadialGradient(x + dirX * 12, y + dirY * 12, 2, x + dirX * 14, y + dirY * 14, 40 * intensity);
+    bloom.addColorStop(0, `rgba(254, 243, 199, ${0.95 * intensity})`);
+    bloom.addColorStop(0.4, `rgba(245, 158, 11, ${0.72 * intensity})`);
+    bloom.addColorStop(1, 'rgba(234, 88, 12, 0)');
+    ctx.fillStyle = bloom;
+    ctx.beginPath();
+    ctx.arc(x + dirX * 12, y + dirY * 12, 40 * intensity, 0, Math.PI * 2);
+    ctx.fill();
+
+    const baseAng = Math.atan2(dirY, dirX);
+    for (let i = -2; i <= 2; i++) {
+      const a = baseAng + i * 0.22;
+      const len = (20 + (i % 2 === 0 ? 7 : 3)) * Math.max(0.55, intensity);
+      ctx.strokeStyle = `rgba(253, 224, 71, ${0.88 * intensity})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+      ctx.stroke();
+
+      ctx.fillStyle = `rgba(251, 146, 60, ${0.95 * intensity})`;
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(a) * (len + 2.5), y + Math.sin(a) * (len + 2.5), 1.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
   const glow = ctx.createRadialGradient(x, y, 1.5, x, y, 38 * intensity);
   glow.addColorStop(0, `rgba(255, 251, 214, ${0.98 * intensity})`);
   glow.addColorStop(0.35, `rgba(251, 146, 60, ${0.72 * intensity})`);
@@ -441,6 +484,51 @@ function drawSparkPlugBody(
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angleRad);
+
+  if (activeTechId === 'diesel') {
+    // CRDI Common-Rail Diesel Fuel Injector
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-3.8, -8, 7.6, 8);
+
+    const bodyGrad = ctx.createLinearGradient(-5.5, 0, 5.5, 0);
+    bodyGrad.addColorStop(0, '#475569');
+    bodyGrad.addColorStop(0.5, '#94A3B8');
+    bodyGrad.addColorStop(1, '#334155');
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-5.2, -17, 10.4, 9, 1.5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Amber piezo solenoid & high-pressure rail cap
+    const capGrad = ctx.createLinearGradient(-4.5, 0, 4.5, 0);
+    capGrad.addColorStop(0, '#B45309');
+    capGrad.addColorStop(0.5, '#FBBF24');
+    capGrad.addColorStop(1, '#92400E');
+    ctx.fillStyle = capGrad;
+    ctx.beginPath();
+    ctx.roundRect(-4.5, -28, 9, 11, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // High-pressure rail union nut
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(-2, -31.5, 4, 3.5);
+
+    // Tapered multi-hole diesel injector tip (no ground electrode)
+    ctx.fillStyle = '#CBD5E1';
+    ctx.beginPath();
+    ctx.moveTo(-2.4, 0);
+    ctx.lineTo(2.4, 0);
+    ctx.lineTo(1.0, 5.5);
+    ctx.lineTo(-1.0, 5.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
 
   ctx.fillStyle = '#475569';
   ctx.fillRect(-3.6, -7, 7.2, 7);
@@ -829,6 +917,285 @@ function drawMiniValveAndCam(
   ctx.restore();
 }
 
+function regionCenter(r: CanvasHitRegion): { x: number; y: number } {
+  if (r.kind === 'circle') return { x: r.x, y: r.y };
+  return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+}
+
+function findBestRegion(
+  regions: CanvasHitRegion[],
+  ids: string[],
+  canvasWidth: number
+): CanvasHitRegion | null {
+  for (const id of ids) {
+    const matches = regions.filter((r) => r.id === id);
+    if (matches.length === 0) continue;
+    if (matches.length === 1) return matches[0];
+    // For multi-cylinder engines, prefer the cylinder closest to horizontal center
+    return matches.reduce((best, cur) =>
+      Math.abs(regionCenter(cur).x - canvasWidth / 2) <
+      Math.abs(regionCenter(best).x - canvasWidth / 2)
+        ? cur
+        : best
+    );
+  }
+  return null;
+}
+
+function drawPresentationStageOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  regions: CanvasHitRegion[],
+  pres: PresentationRenderState
+): void {
+  const { step, progress, isDiesel } = pres;
+  const phaseColor = PHASE_COLORS[step.phase];
+  const pulse = 0.55 + 0.45 * Math.sin(progress * Math.PI * 2);
+
+  // 1. Highlight every active mechanical component for the current step
+  const highlightSet = new Set(step.highlightComponents);
+  for (const r of regions) {
+    if (!highlightSet.has(r.id)) continue;
+    const bx = r.kind === 'circle' ? r.x - r.r : r.x;
+    const by = r.kind === 'circle' ? r.y - r.r : r.y;
+
+    ctx.save();
+    ctx.fillStyle = phaseColor.fill;
+    ctx.globalAlpha = 0.28 + 0.16 * pulse;
+    ctx.beginPath();
+    ctx.roundRect(bx - 3, by - 3, r.w + 6, r.h + 6, 7);
+    ctx.fill();
+    ctx.restore();
+
+    drawSelectionHighlight(ctx, bx, by, r.w, r.h, phaseColor.stroke, true);
+  }
+
+  // 2. Dynamic directional flow & mechanical force overlays
+  const cues = new Set(step.flowCues);
+
+  if (cues.has('intake_air')) {
+    const anchor = findBestRegion(
+      regions,
+      ['intake_port', 'intake_valve', 'reed_valve', 'inlet_fan'],
+      width
+    );
+    if (anchor) {
+      const c = regionCenter(anchor);
+      const fromLeft = c.x <= width / 2;
+      const sx = fromLeft ? Math.max(16, c.x - 56) : Math.min(width - 16, c.x + 56);
+      const sy = c.y - 12;
+      drawFlowArrow(ctx, sx, sy, (sx + c.x) / 2, sy, c.x, c.y + 4, 'intake', 0.85, 5.5);
+
+      // Animated airflow pulse dots
+      ctx.save();
+      for (let i = 0; i < 3; i++) {
+        const t = (progress * 2.4 + i / 3) % 1;
+        const px = sx + (c.x - sx) * t;
+        const py = sy + (c.y + 4 - sy) * t;
+        ctx.fillStyle = '#7DD3FC';
+        ctx.globalAlpha = 0.9 * (1 - Math.abs(t - 0.5) * 1.4);
+        ctx.beginPath();
+        ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  if (cues.has('fuel_spray')) {
+    const anchor = isDiesel
+      ? findBestRegion(regions, ['spark_plug', 'uniflow_chamber', 'piston'], width)
+      : findBestRegion(
+          regions,
+          ['combustor', 'intake_port', 'reed_valve', 'intake_valve', 'spark_plug'],
+          width
+        );
+    if (anchor) {
+      const c = regionCenter(anchor);
+      ctx.save();
+      const baseAngle = isDiesel ? Math.PI / 2 : c.x < width / 2 ? 0.35 : Math.PI - 0.35;
+      for (let i = -2; i <= 2; i++) {
+        const a = baseAngle + i * 0.16;
+        const travel = 14 + ((progress * 22 + Math.abs(i) * 4) % 20);
+        ctx.fillStyle = isDiesel ? '#FBBF24' : '#38BDF8';
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.arc(c.x + Math.cos(a) * travel, c.y + Math.sin(a) * travel, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  if (cues.has('compression_squeeze')) {
+    const anchor = findBestRegion(
+      regions,
+      ['piston', 'rotor', 'compressor', 'uniflow_chamber'],
+      width
+    );
+    if (anchor) {
+      const c = regionCenter(anchor);
+      const offset = 28 - progress * 11;
+      ctx.save();
+      ctx.strokeStyle = '#FBBF24';
+      ctx.fillStyle = '#FBBF24';
+      ctx.lineWidth = 2;
+      // Top downward chevron + bottom upward chevron squeezing the chamber
+      for (const dir of [-1, 1]) {
+        const yTip = c.y - dir * 10;
+        const yTail = yTip - dir * offset;
+        ctx.beginPath();
+        ctx.moveTo(c.x, yTail);
+        ctx.lineTo(c.x, yTip);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(c.x - 5, yTip - dir * 5);
+        ctx.lineTo(c.x, yTip);
+        ctx.lineTo(c.x + 5, yTip - dir * 5);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  if (cues.has('combustion_push')) {
+    const source = findBestRegion(regions, ['spark_plug', 'combustor', 'uniflow_chamber'], width);
+    const target = findBestRegion(regions, ['piston', 'rotor', 'turbine'], width);
+    if (source && target) {
+      const sc = regionCenter(source);
+      const tc = regionCenter(target);
+      ctx.save();
+      const waveR = 14 + progress * 26;
+      ctx.strokeStyle = `rgba(249, 115, 22, ${0.85 * (1 - progress * 0.6)})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(sc.x, sc.y + 8, waveR, 0.2 * Math.PI, 0.8 * Math.PI);
+      ctx.stroke();
+
+      // Force push arrow toward piston/rotor
+      ctx.strokeStyle = '#F97316';
+      ctx.fillStyle = '#F97316';
+      ctx.lineWidth = 2.4;
+      const midX = (sc.x + tc.x) / 2;
+      const y0 = sc.y + 12;
+      const y1 = Math.max(y0 + 18, tc.y - 6);
+      ctx.beginPath();
+      ctx.moveTo(midX, y0);
+      ctx.lineTo(midX, y1);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(midX - 5, y1 - 6);
+      ctx.lineTo(midX, y1 + 2);
+      ctx.lineTo(midX + 5, y1 - 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  if (cues.has('exhaust_exit')) {
+    const anchor = findBestRegion(
+      regions,
+      ['exhaust_port', 'exhaust_valve', 'turbine'],
+      width
+    );
+    if (anchor) {
+      const c = regionCenter(anchor);
+      const toLeft = c.x < width / 2;
+      const ex = toLeft ? Math.max(16, c.x - 58) : Math.min(width - 16, c.x + 58);
+      drawFlowArrow(ctx, c.x, c.y, (c.x + ex) / 2, c.y - 8, ex, c.y - 14, 'exhaust', 0.88, 5.5);
+    }
+  }
+
+  if (cues.has('scavenge_loop')) {
+    const transfer = findBestRegion(regions, ['transfer_port'], width);
+    const exhaust = findBestRegion(regions, ['exhaust_port'], width);
+    if (transfer && exhaust) {
+      const tc = regionCenter(transfer);
+      const ec = regionCenter(exhaust);
+      const peakX = (tc.x + ec.x) / 2;
+      const peakY = Math.min(tc.y, ec.y) - 42;
+      drawFlowArrow(ctx, tc.x, tc.y, peakX, peakY, ec.x, ec.y, 'intake', 0.85, 4.5);
+    }
+  }
+
+  if (cues.has('crank_spin')) {
+    const shaft = findBestRegion(regions, ['crankshaft', 'eccentric_shaft', 'turbine'], width);
+    if (shaft) {
+      const sc = regionCenter(shaft);
+      const r = Math.min(34, Math.max(20, (shaft.w + shaft.h) * 0.25));
+      const startA = progress * Math.PI * 1.4;
+      const endA = startA + Math.PI * 1.15;
+      ctx.save();
+      ctx.strokeStyle = '#FBBF24';
+      ctx.fillStyle = '#FBBF24';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(sc.x, sc.y, r, startA, endA);
+      ctx.stroke();
+      const tipX = sc.x + Math.cos(endA) * r;
+      const tipY = sc.y + Math.sin(endA) * r;
+      const tangent = endA + Math.PI / 2;
+      ctx.beginPath();
+      ctx.moveTo(tipX + Math.cos(tangent) * 5, tipY + Math.sin(tangent) * 5);
+      ctx.lineTo(tipX - Math.cos(tangent - 0.65) * 6, tipY - Math.sin(tangent - 0.65) * 6);
+      ctx.lineTo(tipX - Math.cos(tangent + 0.65) * 6, tipY - Math.sin(tangent + 0.65) * 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // 3. Context-sensitive non-overlapping callout tags pointing to active components
+  const placedRects: { x: number; y: number; w: number; h: number }[] = [];
+  ctx.save();
+  ctx.font = '600 10.5px "IBM Plex Mono", monospace';
+
+  for (const callout of step.callouts.slice(0, 3)) {
+    const targetRegion = findBestRegion(regions, [callout.componentId], width);
+    if (!targetRegion) continue;
+    const tc = regionCenter(targetRegion);
+
+    const tagW = ctx.measureText(callout.label).width + 16;
+    const tagH = 22;
+    const placeLeft = tc.x < width * 0.5;
+    let tagX = placeLeft
+      ? Math.max(12, Math.min(width - tagW - 12, tc.x - tagW - 44))
+      : Math.min(width - tagW - 12, Math.max(12, tc.x + 44));
+    let align: CanvasTextAlign = 'left';
+    if (placeLeft && tc.x - tagW - 44 < 12) {
+      // Not enough margin on left; shift toward right if safer
+      if (tc.x + 44 + tagW < width - 12) {
+        tagX = tc.x + 44;
+      } else {
+        tagX = 12;
+      }
+    }
+
+    let tagY = Math.max(88, Math.min(height - 34, tc.y - 12));
+    // De-collide vertically against previously placed tags
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const collides = placedRects.some(
+        (b) =>
+          Math.abs(tagY - b.y) < tagH + 6 &&
+          tagX < b.x + b.w + 8 &&
+          tagX + tagW + 8 > b.x
+      );
+      if (!collides) break;
+      tagY = tagY + tagH + 8;
+      if (tagY > height - 34) {
+        tagY = Math.max(88, tc.y - (attempt + 1) * (tagH + 8));
+      }
+    }
+
+    placedRects.push({ x: tagX, y: tagY, w: tagW, h: tagH });
+    drawCalloutTag(ctx, tagX, tagY, callout.label, callout.color, align, tc);
+  }
+  ctx.restore();
+}
+
 export function renderEngineCanvas(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -843,6 +1210,7 @@ export function renderEngineCanvas(
   const baseTransform = ctx.getTransform();
   activeBaseInv = baseTransform.inverse();
   activeHitRegions = state.hitRegions;
+  activeTechId = state.techId ?? 'na';
 
   try {
     ctx.save();
@@ -931,6 +1299,17 @@ export function renderEngineCanvas(
     state.particles.draw(ctx);
     ctx.restore();
 
+    // Presentation dynamic overlays (highlighted parts, directional cues, context-sensitive callouts)
+    if (activeHitRegions && state.presentation) {
+      drawPresentationStageOverlay(
+        ctx,
+        width,
+        height,
+        activeHitRegions,
+        state.presentation
+      );
+    }
+
     // Draw hover / selection highlight brackets in CSS pixel space
     if (activeHitRegions && (state.hoveredComponentId || state.selectedComponentId)) {
       for (const r of activeHitRegions) {
@@ -953,6 +1332,7 @@ export function renderEngineCanvas(
   } finally {
     activeBaseInv = null;
     activeHitRegions = undefined;
+    activeTechId = 'na';
   }
 }
 
