@@ -18,11 +18,14 @@ import {
 } from './transmissions/kinematics';
 import { TransmissionAudioSynth } from './transmissions/audio';
 import { TransmissionLab } from './components/TransmissionLab';
+import { WelcomeScreen } from './components/WelcomeScreen';
 
 type LabTab = 'engine' | 'transmission';
+type AppView = 'welcome' | LabTab;
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<LabTab>('engine');
+  const [activeView, setActiveView] = useState<AppView>('welcome');
+  const activeTab: LabTab = activeView === 'transmission' ? 'transmission' : 'engine';
 
   // Engine Lab preserved state
   const [engineId, setEngineId] = useState<EngineId>('wankel');
@@ -35,6 +38,7 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [speedPreset, setSpeedPreset] = useState<SpeedPreset>(SPEED_PRESETS[1]);
   const [showLabels, setShowLabels] = useState<boolean>(true);
+  const [engineSelectedPart, setEngineSelectedPart] = useState<string | null>(null);
 
   // Transmission Lab preserved state
   const [txId, setTxId] = useState<TransmissionId>('manual');
@@ -49,6 +53,7 @@ export default function App() {
   const [txPlaying, setTxPlaying] = useState<boolean>(true);
   const [txSpeedPreset, setTxSpeedPreset] = useState<SpeedPreset>(SPEED_PRESETS[1]);
   const [txShowLabels, setTxShowLabels] = useState<boolean>(true);
+  const [txSelectedPart, setTxSelectedPart] = useState<string | null>(null);
 
   // Unified Audio Toggle synced across tabs (only active tab plays sound)
   const [audioEnabled, setAudioEnabled] = useState<boolean>(false);
@@ -69,26 +74,27 @@ export default function App() {
     };
   }, []);
 
-  // Keep active lab audio synced when switching tabs
+  // Keep active lab audio synced when switching views/tabs
   useEffect(() => {
-    if (!audioEnabled) {
+    if (!audioEnabled || activeView === 'welcome') {
       engineAudioRef.current?.disable();
       txAudioRef.current?.disable();
       return;
     }
-    if (activeTab === 'engine') {
+    if (activeView === 'engine') {
       txAudioRef.current?.disable();
       engineAudioRef.current?.enable();
     } else {
       engineAudioRef.current?.disable();
       txAudioRef.current?.enable();
     }
-  }, [activeTab, audioEnabled]);
+  }, [activeView, audioEnabled]);
 
   const handleSelectEngine = useCallback(
     (nextId: EngineId) => {
       const nextSpec = getEngineSpec(nextId);
       setEngineId(nextId);
+      setEngineSelectedPart(null);
       setRpm(nextSpec.idleRpm);
       setThrottle(0);
       setAngleDeg(nextSpec.phases[0]?.angleDeg ?? 0);
@@ -131,6 +137,7 @@ export default function App() {
   // Transmission callbacks
   const handleSelectTransmission = useCallback((id: TransmissionId) => {
     setTxId(id);
+    setTxSelectedPart(null);
   }, []);
 
   const handleSyncTxState = useCallback((next: TransmissionSimState) => {
@@ -181,22 +188,25 @@ export default function App() {
     [engineId, angleDeg]
   );
 
+  if (activeView === 'welcome') {
+    return <WelcomeScreen onSelectLab={(lab) => setActiveView(lab)} />;
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#0B0F17] text-slate-100">
       {/* 3-Zone Top Navigation Bar */}
       <header className="border-b border-slate-800/90 bg-[#0D131F]/95">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4 lg:gap-8">
           {/* Zone 1: Single-line Brand Title */}
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveTab('engine');
-            }}
-            className="text-lg font-display font-bold tracking-tight text-slate-50 whitespace-nowrap shrink-0"
+          <button
+            type="button"
+            onClick={() => setActiveView('welcome')}
+            data-testid="header-brand-home"
+            title="Return to REV'D. welcome screen"
+            className="text-lg font-display font-bold tracking-tight text-slate-50 hover:text-[#E5A93C] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#E5A93C] rounded px-1 -ml-1"
           >
-            Cutaway Engine Lab
-          </a>
+            REV&apos;D.
+          </button>
 
           {/* Zone 2: Two Main Lab Tabs */}
           <nav
@@ -209,7 +219,7 @@ export default function App() {
               role="tab"
               aria-selected={activeTab === 'engine'}
               data-testid="tab-engine-lab"
-              onClick={() => setActiveTab('engine')}
+              onClick={() => setActiveView('engine')}
               className={`px-3.5 py-1.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 focus-visible:outline-2 focus-visible:outline-sky-400 ${
                 activeTab === 'engine'
                   ? 'text-amber-300 border-amber-400'
@@ -223,7 +233,7 @@ export default function App() {
               role="tab"
               aria-selected={activeTab === 'transmission'}
               data-testid="tab-transmission-lab"
-              onClick={() => setActiveTab('transmission')}
+              onClick={() => setActiveView('transmission')}
               className={`px-3.5 py-1.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 focus-visible:outline-2 focus-visible:outline-sky-400 ${
                 activeTab === 'transmission'
                   ? 'text-amber-300 border-amber-400'
@@ -296,6 +306,8 @@ export default function App() {
                   onSelectSpeed={setSpeedPreset}
                   onToggleLabels={() => setShowLabels((v) => !v)}
                   onThrottleChange={setThrottle}
+                  selectedComponentId={engineSelectedPart}
+                  onSelectComponent={setEngineSelectedPart}
                 />
               </div>
               <div className="lg:col-span-4">
@@ -306,6 +318,8 @@ export default function App() {
                   rpm={rpm}
                   liveSummary={liveSummary}
                   onJumpToAngle={handleJumpToAngle}
+                  selectedComponentId={engineSelectedPart}
+                  onSelectComponent={setEngineSelectedPart}
                 />
               </div>
             </div>
@@ -326,6 +340,8 @@ export default function App() {
             onSelectSpeed={setTxSpeedPreset}
             onToggleLabels={() => setTxShowLabels((v) => !v)}
             onUpdateControl={handleUpdateTxControl}
+            selectedComponentId={txSelectedPart}
+            onSelectComponent={setTxSelectedPart}
           />
         )}
       </main>

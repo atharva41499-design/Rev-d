@@ -5,6 +5,11 @@ import {
   EngineTechId,
   StrokePhase,
 } from '../engines/catalog';
+import {
+  ENGINE_COMPONENT_INFO,
+  getEngineComponentIds,
+} from '../engines/componentsCatalog';
+import { ComponentInspectorCard } from './ComponentInspectorCard';
 
 interface EngineGuidePanelProps {
   spec: EngineSpec;
@@ -18,6 +23,8 @@ interface EngineGuidePanelProps {
     explanation: string;
   };
   onJumpToAngle: (angleDeg: number) => void;
+  selectedComponentId?: string | null;
+  onSelectComponent?: (id: string | null) => void;
 }
 
 const PHASE_ACCENT: Record<StrokePhase, string> = {
@@ -41,6 +48,8 @@ export const EngineGuidePanel: React.FC<EngineGuidePanelProps> = ({
   rpm,
   liveSummary,
   onJumpToAngle,
+  selectedComponentId = null,
+  onSelectComponent,
 }) => {
   const normalizedAngle = Math.round(
     ((angleDeg % spec.cycleDegrees) + spec.cycleDegrees) % spec.cycleDegrees
@@ -49,6 +58,10 @@ export const EngineGuidePanel: React.FC<EngineGuidePanelProps> = ({
     techId !== 'na'
       ? ENGINE_TECHNOLOGIES.find((t) => t.id === techId)
       : undefined;
+  const selectedComponent = selectedComponentId
+    ? ENGINE_COMPONENT_INFO[selectedComponentId] ?? null
+    : null;
+  const componentIds = getEngineComponentIds(spec.id);
 
   return (
     <aside className="flex flex-col gap-4 bg-[#101624] border border-slate-800 rounded-2xl p-5">
@@ -80,6 +93,14 @@ export const EngineGuidePanel: React.FC<EngineGuidePanelProps> = ({
           </div>
           <p className="text-xs text-slate-200 leading-snug">{activeTech.summary}</p>
         </div>
+      )}
+
+      {/* Selected Component Explanation Card */}
+      {selectedComponent && (
+        <ComponentInspectorCard
+          component={selectedComponent}
+          onClear={() => onSelectComponent?.(null)}
+        />
       )}
 
       {/* Hairline divider */}
@@ -186,8 +207,37 @@ export const EngineGuidePanel: React.FC<EngineGuidePanelProps> = ({
       {/* Architecture Breakdown */}
       <div className="flex flex-col gap-2 text-xs">
         <div>
-          <h3 className="font-semibold text-slate-200 mb-0.5">Main Components</h3>
-          <p className="text-slate-400 leading-relaxed">{spec.mainComponents.join(' · ')}</p>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <h3 className="font-semibold text-slate-200">Main Components</h3>
+            <span className="text-[11px] text-slate-400">Click canvas or part</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {componentIds.map((compId) => {
+              const info = ENGINE_COMPONENT_INFO[compId];
+              if (!info) return null;
+              const isSelected = selectedComponentId === compId;
+              return (
+                <button
+                  key={compId}
+                  type="button"
+                  onClick={() => onSelectComponent?.(isSelected ? null : compId)}
+                  aria-pressed={isSelected}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                    isSelected
+                      ? 'border-amber-400/70 bg-amber-500/15 text-amber-100'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700 hover:text-slate-100'
+                  }`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-xs shrink-0"
+                    style={{ backgroundColor: info.accentColor }}
+                    aria-hidden="true"
+                  />
+                  <span>{info.name}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
         <div>
           <h3 className="font-semibold text-emerald-300 mb-0.5">Advantages</h3>

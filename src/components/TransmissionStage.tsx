@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, SkipBack, SkipForward, Tag, Zap } from 'lucide-react';
 import { SPEED_PRESETS, SpeedPreset } from './EngineStage';
 import { TransmissionId, TransmissionSpec } from '../transmissions/catalog';
@@ -13,6 +13,7 @@ import {
 } from '../transmissions/kinematics';
 import { renderTransmissionCanvas } from '../transmissions/renderers';
 import { TransmissionAudioSynth } from '../transmissions/audio';
+import { CanvasHitRegion, hitTestRegions } from '../types/components';
 
 interface TransmissionStageProps {
   spec: TransmissionSpec;
@@ -28,6 +29,8 @@ interface TransmissionStageProps {
   onSelectSpeed: (preset: SpeedPreset) => void;
   onToggleLabels: () => void;
   onUpdateControl: (patch: Partial<TransmissionSimState>) => void;
+  selectedComponentId?: string | null;
+  onSelectComponent?: (id: string | null) => void;
 }
 
 export const TransmissionStage: React.FC<TransmissionStageProps> = ({
@@ -44,15 +47,21 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
   onSelectSpeed,
   onToggleLabels,
   onUpdateControl,
+  selectedComponentId = null,
+  onSelectComponent,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const hitRegionsRef = useRef<CanvasHitRegion[]>([]);
+  const [hoveredComponentId, setHoveredComponentId] = useState<string | null>(null);
 
   const simRef = useRef<TransmissionSimState>(simState);
   const flagsRef = useRef({
     isPlaying,
     speedScale: speedPreset.scale,
     showLabels,
+    selectedComponentId,
+    hoveredComponentId,
   });
 
   const onSyncRef = useRef(onSyncState);
@@ -69,6 +78,14 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
   useEffect(() => {
     flagsRef.current.showLabels = showLabels;
   }, [showLabels]);
+
+  useEffect(() => {
+    flagsRef.current.selectedComponentId = selectedComponentId;
+  }, [selectedComponentId]);
+
+  useEffect(() => {
+    flagsRef.current.hoveredComponentId = hoveredComponentId;
+  }, [hoveredComponentId]);
 
   // Apply external state changes (transmission switch, gear/clutch/ratio changes, manual step, reset)
   useEffect(() => {
@@ -157,9 +174,13 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
       }
 
       const s = simRef.current;
-      const key = `${s.id}|${s.inputAngleRad.toFixed(2)}|${s.outputAngleRad.toFixed(2)}|${s.cvtRatio.toFixed(2)}|${s.manualGear}|${s.manualClutchEngaged}|${s.autoRange}|${s.autoGear}|${s.dctGear}|${s.dctTargetGear}|${s.amtGear}|${s.amtPhase}|${s.evRegen}|${flags.showLabels}|${width}x${height}`;
+      const key = `${s.id}|${s.inputAngleRad.toFixed(2)}|${s.outputAngleRad.toFixed(2)}|${s.cvtRatio.toFixed(2)}|${s.manualGear}|${s.manualClutchEngaged}|${s.autoRange}|${s.autoGear}|${s.dctGear}|${s.dctTargetGear}|${s.amtGear}|${s.amtPhase}|${s.evRegen}|${flags.showLabels}|${width}x${height}|${flags.selectedComponentId ?? ''}|${flags.hoveredComponentId ?? ''}`;
       if (flags.isPlaying || needsRedraw || key !== lastKey) {
-        renderTransmissionCanvas(ctx, width, height, s, flags.showLabels);
+        renderTransmissionCanvas(ctx, width, height, s, flags.showLabels, {
+          hitRegions: hitRegionsRef.current,
+          selectedComponentId: flags.selectedComponentId,
+          hoveredComponentId: flags.hoveredComponentId,
+        });
         lastKey = key;
         needsRedraw = false;
       }
@@ -186,6 +207,34 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
     simState.effectiveRatio === 0
       ? 'DISENGAGED'
       : `${simState.effectiveRatio < 0 ? '-' : ''}${Math.abs(simState.effectiveRatio).toFixed(2)}:1`;
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const hit = hitTestRegions(hitRegionsRef.current, e.clientX - rect.left, e.clientY - rect.top);
+    if (hit !== hoveredComponentId) {
+      setHoveredComponentId(hit);
+    }
+  };
+
+  const handleCanvasPointerLeave = () => {
+    if (hoveredComponentId !== null) {
+      setHoveredComponentId(null);
+    }
+  };
+
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas || !onSelectComponent) return;
+    const rect = canvas.getBoundingClientRect();
+    const hit = hitTestRegions(hitRegionsRef.current, e.clientX - rect.left, e.clientY - rect.top);
+    if (hit) {
+      onSelectComponent(hit === selectedComponentId ? null : hit);
+    } else if (selectedComponentId) {
+      onSelectComponent(null);
+    }
+  };
 
   return (
     <section
@@ -292,7 +341,10 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
         <canvas
           ref={canvasRef}
           data-testid="transmission-canvas"
-          className="block w-full h-full"
+          onPointerMove={handleCanvasPointerMove}
+          onPointerLeave={handleCanvasPointerLeave}
+          onClick={handleCanvasClick}
+          className={`block w-full h-full ${hoveredComponentId ? 'cursor-pointer' : 'cursor-default'}`}
         />
 
         {/* Floating Stage Headline Banner */}

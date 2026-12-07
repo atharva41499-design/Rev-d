@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, SkipBack, SkipForward, Tag } from 'lucide-react';
 import {
   ENGINE_TECHNOLOGIES,
@@ -12,6 +12,7 @@ import { ParticlePool } from '../engines/particles';
 import { renderEngineCanvas } from '../engines/renderers';
 import { getTechBadgeLine } from '../engines/renderersTech';
 import { EngineAudioSynth } from '../engines/audio';
+import { CanvasHitRegion, hitTestRegions } from '../types/components';
 import { RpmTachometer } from './RpmTachometer';
 
 export interface SpeedPreset {
@@ -51,6 +52,8 @@ interface EngineStageProps {
   onSelectSpeed: (preset: SpeedPreset) => void;
   onToggleLabels: () => void;
   onThrottleChange: (val: number) => void;
+  selectedComponentId?: string | null;
+  onSelectComponent?: (id: string | null) => void;
 }
 
 const PHASE_LEGEND: { phase: StrokePhase; label: string; dotClass: string }[] = [
@@ -79,10 +82,14 @@ export const EngineStage: React.FC<EngineStageProps> = ({
   onSelectSpeed,
   onToggleLabels,
   onThrottleChange,
+  selectedComponentId = null,
+  onSelectComponent,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const particlesRef = useRef<ParticlePool>(new ParticlePool());
+  const hitRegionsRef = useRef<CanvasHitRegion[]>([]);
+  const [hoveredComponentId, setHoveredComponentId] = useState<string | null>(null);
 
   const techSpec = ENGINE_TECHNOLOGIES.find((t) => t.id === techId) ?? ENGINE_TECHNOLOGIES[0];
   const effectiveMaxRpm = Math.max(
@@ -107,6 +114,8 @@ export const EngineStage: React.FC<EngineStageProps> = ({
     idleRpm: spec.idleRpm,
     maxRpm: effectiveMaxRpm,
     cycleDegrees: spec.cycleDegrees,
+    selectedComponentId,
+    hoveredComponentId,
   });
 
   const onSyncHudRef = useRef(onSyncHud);
@@ -139,6 +148,14 @@ export const EngineStage: React.FC<EngineStageProps> = ({
   useEffect(() => {
     simRef.current.showLabels = showLabels;
   }, [showLabels]);
+
+  useEffect(() => {
+    simRef.current.selectedComponentId = selectedComponentId;
+  }, [selectedComponentId]);
+
+  useEffect(() => {
+    simRef.current.hoveredComponentId = hoveredComponentId;
+  }, [hoveredComponentId]);
 
   // When parent explicitly scrubs or jumps angle (e.g. while paused or clicking a phase)
   useEffect(() => {
@@ -214,7 +231,7 @@ export const EngineStage: React.FC<EngineStageProps> = ({
         particlesRef.current.step(dt * Math.max(0.35, s.speedScale * 18));
       }
 
-      const renderKey = `${s.engineId}|${s.techId}|${s.angleDeg.toFixed(2)}|${Math.round(s.rpm)}|${s.throttle.toFixed(2)}|${s.showLabels}|${width}x${height}|${s.isPlaying}`;
+      const renderKey = `${s.engineId}|${s.techId}|${s.angleDeg.toFixed(2)}|${Math.round(s.rpm)}|${s.throttle.toFixed(2)}|${s.showLabels}|${width}x${height}|${s.isPlaying}|${s.selectedComponentId ?? ''}|${s.hoveredComponentId ?? ''}`;
       if (s.isPlaying || needsRedraw || rpmChanged || renderKey !== lastRenderKey) {
         renderEngineCanvas(ctx, width, height, {
           engineId: s.engineId,
@@ -225,6 +242,9 @@ export const EngineStage: React.FC<EngineStageProps> = ({
           showLabels: s.showLabels,
           particles: particlesRef.current,
           emitParticles: s.isPlaying,
+          hitRegions: hitRegionsRef.current,
+          selectedComponentId: s.selectedComponentId,
+          hoveredComponentId: s.hoveredComponentId,
         });
         lastRenderKey = renderKey;
         needsRedraw = false;
@@ -249,6 +269,34 @@ export const EngineStage: React.FC<EngineStageProps> = ({
   }, [audioSynth]);
 
   const techBadge = getTechBadgeLine(engineId, techId, throttle, rpm);
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const hit = hitTestRegions(hitRegionsRef.current, e.clientX - rect.left, e.clientY - rect.top);
+    if (hit !== hoveredComponentId) {
+      setHoveredComponentId(hit);
+    }
+  };
+
+  const handleCanvasPointerLeave = () => {
+    if (hoveredComponentId !== null) {
+      setHoveredComponentId(null);
+    }
+  };
+
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas || !onSelectComponent) return;
+    const rect = canvas.getBoundingClientRect();
+    const hit = hitTestRegions(hitRegionsRef.current, e.clientX - rect.left, e.clientY - rect.top);
+    if (hit) {
+      onSelectComponent(hit === selectedComponentId ? null : hit);
+    } else if (selectedComponentId) {
+      onSelectComponent(null);
+    }
+  };
 
   return (
     <section
@@ -360,7 +408,10 @@ export const EngineStage: React.FC<EngineStageProps> = ({
         <canvas
           ref={canvasRef}
           data-testid="engine-canvas"
-          className="block w-full h-full"
+          onPointerMove={handleCanvasPointerMove}
+          onPointerLeave={handleCanvasPointerLeave}
+          onClick={handleCanvasClick}
+          className={`block w-full h-full ${hoveredComponentId ? 'cursor-pointer' : 'cursor-default'}`}
         />
 
         {/* Floating Stage Banner Callout (Honoring the reel's framed caption) */}

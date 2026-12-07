@@ -24,6 +24,8 @@ interface TransmissionLabProps {
   onSelectSpeed: (preset: SpeedPreset) => void;
   onToggleLabels: () => void;
   onUpdateControl: (patch: Partial<TransmissionSimState>) => void;
+  selectedComponentId?: string | null;
+  onSelectComponent?: (id: string | null) => void;
 }
 
 export const TransmissionLab: React.FC<TransmissionLabProps> = ({
@@ -41,6 +43,8 @@ export const TransmissionLab: React.FC<TransmissionLabProps> = ({
   onSelectSpeed,
   onToggleLabels,
   onUpdateControl,
+  selectedComponentId = null,
+  onSelectComponent,
 }) => {
   const spec = getTransmissionSpec(selectedId);
 
@@ -91,10 +95,17 @@ export const TransmissionLab: React.FC<TransmissionLabProps> = ({
             onSelectSpeed={onSelectSpeed}
             onToggleLabels={onToggleLabels}
             onUpdateControl={onUpdateControl}
+            selectedComponentId={selectedComponentId}
+            onSelectComponent={onSelectComponent}
           />
         </div>
         <div className="lg:col-span-4">
-          <TransmissionGuidePanel spec={spec} simState={simState} />
+          <TransmissionGuidePanel
+            spec={spec}
+            simState={simState}
+            selectedComponentId={selectedComponentId}
+            onSelectComponent={onSelectComponent}
+          />
         </div>
       </div>
     </div>

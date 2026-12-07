@@ -1,4 +1,4 @@
-import { EngineId, getEngineSpec } from './catalog';
+import { EngineId, EngineTechId, getEngineSpec } from './catalog';
 
 export interface EngineAcousticSpec {
   /** Acoustic pitch multiplier relative to crank speed (Hz per RPS) */
@@ -32,6 +32,17 @@ export const ENGINE_ACOUSTIC_SPECS: Record<EngineId, EngineAcousticSpec> = {
     idleLopeDepth: 0.14,
     subBassMix: 0.22,
     inductionGain: 0.14,
+  },
+  twin_rotor: {
+    pitchMultiplier: 2.2,
+    lopeMultiplier: 1.5,
+    idleCutoffHz: 330,
+    peakCutoffHz: 1380,
+    filterQ: 0.74,
+    harmonics: [1.0, 0.45, 0.55, 0.22, 0.12, 0.05],
+    idleLopeDepth: 0.1,
+    subBassMix: 0.24,
+    inductionGain: 0.15,
   },
   four_stroke: {
     pitchMultiplier: 1.75,
@@ -77,6 +88,17 @@ export const ENGINE_ACOUSTIC_SPECS: Record<EngineId, EngineAcousticSpec> = {
     subBassMix: 0.48,
     inductionGain: 0.18,
   },
+  inline_3: {
+    pitchMultiplier: 1.65,
+    lopeMultiplier: 1.5,
+    idleCutoffHz: 270,
+    peakCutoffHz: 1120,
+    filterQ: 0.72,
+    harmonics: [1.0, 0.48, 0.52, 0.2, 0.09, 0.03],
+    idleLopeDepth: 0.22,
+    subBassMix: 0.32,
+    inductionGain: 0.15,
+  },
   inline_4: {
     pitchMultiplier: 2.0,
     lopeMultiplier: 2.0,
@@ -87,6 +109,28 @@ export const ENGINE_ACOUSTIC_SPECS: Record<EngineId, EngineAcousticSpec> = {
     idleLopeDepth: 0.18,
     subBassMix: 0.28,
     inductionGain: 0.16,
+  },
+  inline_5: {
+    pitchMultiplier: 2.1,
+    lopeMultiplier: 2.5,
+    idleCutoffHz: 280,
+    peakCutoffHz: 1200,
+    filterQ: 0.71,
+    harmonics: [1.0, 0.48, 0.46, 0.24, 0.12, 0.04],
+    idleLopeDepth: 0.16,
+    subBassMix: 0.34,
+    inductionGain: 0.16,
+  },
+  inline_6: {
+    pitchMultiplier: 2.2,
+    lopeMultiplier: 3.0,
+    idleCutoffHz: 280,
+    peakCutoffHz: 1240,
+    filterQ: 0.68,
+    harmonics: [1.0, 0.44, 0.52, 0.2, 0.09, 0.03],
+    idleLopeDepth: 0.1,
+    subBassMix: 0.3,
+    inductionGain: 0.15,
   },
   v_twin: {
     pitchMultiplier: 1.45,
@@ -110,6 +154,17 @@ export const ENGINE_ACOUSTIC_SPECS: Record<EngineId, EngineAcousticSpec> = {
     subBassMix: 0.42,
     inductionGain: 0.15,
   },
+  flat_six: {
+    pitchMultiplier: 2.15,
+    lopeMultiplier: 1.5,
+    idleCutoffHz: 270,
+    peakCutoffHz: 1280,
+    filterQ: 0.7,
+    harmonics: [1.0, 0.46, 0.5, 0.22, 0.1, 0.04],
+    idleLopeDepth: 0.12,
+    subBassMix: 0.32,
+    inductionGain: 0.16,
+  },
   v6: {
     pitchMultiplier: 2.25,
     lopeMultiplier: 1.5,
@@ -131,6 +186,83 @@ export const ENGINE_ACOUSTIC_SPECS: Record<EngineId, EngineAcousticSpec> = {
     idleLopeDepth: 0.28,
     subBassMix: 0.48,
     inductionGain: 0.17,
+  },
+  v10: {
+    pitchMultiplier: 2.15,
+    lopeMultiplier: 2.5,
+    idleCutoffHz: 295,
+    peakCutoffHz: 1360,
+    filterQ: 0.7,
+    harmonics: [1.0, 0.42, 0.54, 0.26, 0.14, 0.05],
+    idleLopeDepth: 0.11,
+    subBassMix: 0.28,
+    inductionGain: 0.16,
+  },
+  v12: {
+    pitchMultiplier: 2.2,
+    lopeMultiplier: 3.0,
+    idleCutoffHz: 285,
+    peakCutoffHz: 1380,
+    filterQ: 0.68,
+    harmonics: [1.0, 0.4, 0.56, 0.24, 0.12, 0.04],
+    idleLopeDepth: 0.08,
+    subBassMix: 0.28,
+    inductionGain: 0.15,
+  },
+  w12: {
+    pitchMultiplier: 2.0,
+    lopeMultiplier: 2.5,
+    idleCutoffHz: 245,
+    peakCutoffHz: 1080,
+    filterQ: 0.68,
+    harmonics: [1.0, 0.52, 0.42, 0.2, 0.08, 0.03],
+    idleLopeDepth: 0.1,
+    subBassMix: 0.4,
+    inductionGain: 0.15,
+  },
+  w16: {
+    pitchMultiplier: 2.1,
+    lopeMultiplier: 3.0,
+    idleCutoffHz: 240,
+    peakCutoffHz: 1140,
+    filterQ: 0.68,
+    harmonics: [1.0, 0.55, 0.44, 0.22, 0.1, 0.03],
+    idleLopeDepth: 0.08,
+    subBassMix: 0.44,
+    inductionGain: 0.18,
+  },
+  h_block: {
+    pitchMultiplier: 1.7,
+    lopeMultiplier: 1.0,
+    idleCutoffHz: 245,
+    peakCutoffHz: 1000,
+    filterQ: 0.73,
+    harmonics: [1.0, 0.6, 0.4, 0.18, 0.08, 0.03],
+    idleLopeDepth: 0.26,
+    subBassMix: 0.42,
+    inductionGain: 0.15,
+  },
+  opposed_piston: {
+    pitchMultiplier: 1.85,
+    lopeMultiplier: 1.0,
+    idleCutoffHz: 235,
+    peakCutoffHz: 940,
+    filterQ: 0.72,
+    harmonics: [1.0, 0.62, 0.42, 0.2, 0.09, 0.03],
+    idleLopeDepth: 0.28,
+    subBassMix: 0.46,
+    inductionGain: 0.16,
+  },
+  gas_turbine: {
+    pitchMultiplier: 0.4,
+    lopeMultiplier: 0.5,
+    idleCutoffHz: 320,
+    peakCutoffHz: 1280,
+    filterQ: 0.65,
+    harmonics: [0.9, 0.35, 0.25, 0.18, 0.12, 0.08],
+    idleLopeDepth: 0.06,
+    subBassMix: 0.18,
+    inductionGain: 0.28,
   },
 };
 
@@ -433,7 +565,8 @@ export class EngineAudioSynth {
     rpm: number,
     throttle: number,
     isPlaying: boolean,
-    _dtSec?: number
+    _dtSec?: number,
+    techId: EngineTechId = 'na'
   ): void {
     if (
       !this.enabled ||
@@ -474,17 +607,33 @@ export class EngineAudioSynth {
       throttle
     );
 
-    this.oscPrimary.frequency.setTargetAtTime(params.carrierHz, now, 0.03);
-    this.oscUpper.frequency.setTargetAtTime(params.harmonicHz, now, 0.03);
-    this.oscSub.frequency.setTargetAtTime(params.subBassHz, now, 0.035);
+    const pitchScale = techId === 'diesel' ? 0.86 : 1.0;
+    const boostFilterAdd =
+      techId === 'turbo' || techId === 'supercharger' ? throttle * 110 : 0;
+
+    this.oscPrimary.frequency.setTargetAtTime(params.carrierHz * pitchScale, now, 0.03);
+    this.oscUpper.frequency.setTargetAtTime(params.harmonicHz * pitchScale, now, 0.03);
+    this.oscSub.frequency.setTargetAtTime(params.subBassHz * pitchScale, now, 0.035);
     this.oscLfo.frequency.setTargetAtTime(params.lopeHz, now, 0.04);
 
-    this.lfoDepthGain.gain.setTargetAtTime(params.lopeDepth, now, 0.04);
+    this.lfoDepthGain.gain.setTargetAtTime(
+      techId === 'diesel' ? Math.min(0.42, params.lopeDepth * 1.25) : params.lopeDepth,
+      now,
+      0.04
+    );
     this.upperGain.gain.setTargetAtTime(0.24 + throttle * 0.16, now, 0.04);
     this.subGain.gain.setTargetAtTime(params.subBassGain, now, 0.04);
 
-    this.filter1.frequency.setTargetAtTime(params.filter1CutoffHz, now, 0.04);
-    this.filter2.frequency.setTargetAtTime(params.filter2CutoffHz, now, 0.045);
+    this.filter1.frequency.setTargetAtTime(
+      Math.min(1450, params.filter1CutoffHz + boostFilterAdd),
+      now,
+      0.04
+    );
+    this.filter2.frequency.setTargetAtTime(
+      Math.min(1500, params.filter2CutoffHz + boostFilterAdd),
+      now,
+      0.045
+    );
 
     this.inductionFilter.frequency.setTargetAtTime(params.inductionFilterHz, now, 0.05);
     this.inductionGain.gain.setTargetAtTime(params.inductionGain, now, 0.05);

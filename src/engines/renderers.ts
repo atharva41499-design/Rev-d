@@ -1,30 +1,81 @@
-import { EngineId, StrokePhase } from './catalog';
+import { EngineId, EngineTechId, StrokePhase } from './catalog';
 import {
   DEG_TO_RAD,
   getFlatFourCylinderStates,
+  getFlatSixCylinderStates,
   getFourStrokePhase,
   getFourStrokeValveLifts,
+  getGasTurbineState,
+  getHBlockCylinderStates,
+  getInline3CylinderStates,
   getInline4CylinderStates,
+  getInline5CylinderStates,
+  getInline6CylinderStates,
+  getOpposedPistonState,
   getRadialCylinderStates,
   getSliderCrankKinematics,
+  getTwinRotorKinematics,
   getTwoStrokePhase,
+  getV10CylinderStates,
+  getV12CylinderStates,
   getV6CylinderStates,
   getV8CylinderStates,
   getVTwinCylinderStates,
   getWankelHousingPoint,
   getWankelKinematics,
+  getWMultiCylinderStates,
   MultiCylinderState,
   normalizeAngle,
 } from './kinematics';
 import { ParticlePool } from './particles';
+import { drawEngineTechOverlay } from './renderersTech';
+import {
+  CanvasHitRegion,
+  drawSelectionHighlight,
+  registerCircleHit,
+  registerRectHit,
+} from '../types/components';
 
 export interface RenderContextState {
   engineId: EngineId;
+  techId?: EngineTechId;
   angleDeg: number;
   rpm: number;
+  throttle?: number;
   showLabels: boolean;
   particles: ParticlePool;
   emitParticles: boolean;
+  hitRegions?: CanvasHitRegion[];
+  selectedComponentId?: string | null;
+  hoveredComponentId?: string | null;
+}
+
+let activeBaseInv: DOMMatrix | null = null;
+let activeHitRegions: CanvasHitRegion[] | undefined;
+
+function hitRect(
+  ctx: CanvasRenderingContext2D,
+  id: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  if (activeBaseInv && activeHitRegions) {
+    registerRectHit(activeHitRegions, activeBaseInv, ctx, id, x, y, w, h);
+  }
+}
+
+function hitCircle(
+  ctx: CanvasRenderingContext2D,
+  id: string,
+  cx: number,
+  cy: number,
+  r: number
+): void {
+  if (activeBaseInv && activeHitRegions) {
+    registerCircleHit(activeHitRegions, activeBaseInv, ctx, id, cx, cy, r);
+  }
 }
 
 const PHASE_COLORS: Record<StrokePhase, { fill: string; stroke: string; text: string }> = {
@@ -557,6 +608,224 @@ function drawIBeamRod(
   ctx.arc(len, 0, bigEndR, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+
+  // Oiled bronze bearing rings on big & small ends
+  ctx.strokeStyle = '#D97706';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, smallEndR * 0.56, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(len, 0, bigEndR * 0.62, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawRotatingCue(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  startRad: number,
+  sweepRad: number,
+  color = 'rgba(251, 191, 36, 0.72)',
+  ccw = false
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  const endRad = ccw ? startRad - sweepRad : startRad + sweepRad;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, startRad, endRad, ccw);
+  ctx.stroke();
+
+  const tipX = Math.cos(endRad) * radius;
+  const tipY = Math.sin(endRad) * radius;
+  const tangent = endRad + (ccw ? -Math.PI / 2 : Math.PI / 2);
+  ctx.beginPath();
+  ctx.moveTo(tipX + Math.cos(tangent) * 4, tipY + Math.sin(tangent) * 4);
+  ctx.lineTo(tipX - Math.cos(tangent - 0.65) * 6, tipY - Math.sin(tangent - 0.65) * 6);
+  ctx.lineTo(tipX - Math.cos(tangent + 0.65) * 6, tipY - Math.sin(tangent + 0.65) * 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTransparentCover(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number | number[] = 6
+): void {
+  ctx.save();
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, 'rgba(148, 163, 184, 0.14)');
+  g.addColorStop(0.5, 'rgba(30, 41, 59, 0.06)');
+  g.addColorStop(1, 'rgba(15, 23, 42, 0.18)');
+  ctx.fillStyle = g;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glass specular glint line
+  ctx.strokeStyle = 'rgba(241, 245, 249, 0.22)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(x + 10, y + 4);
+  ctx.lineTo(x + w - 10, y + 4);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawOilSump(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  crankDeg: number
+): void {
+  ctx.save();
+  const panGrad = ctx.createLinearGradient(x, y, x, y + h);
+  panGrad.addColorStop(0, '#1E293B');
+  panGrad.addColorStop(1, '#0B101A');
+  ctx.fillStyle = panGrad;
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, [0, 0, 12, 12]);
+  ctx.fill();
+  ctx.stroke();
+
+  // Warm engine oil bath meniscus near sump bottom
+  const wave = Math.sin(crankDeg * DEG_TO_RAD * 2) * 1.8;
+  const oilY = y + h * 0.56 + wave;
+  const oilGrad = ctx.createLinearGradient(x, oilY, x, y + h);
+  oilGrad.addColorStop(0, 'rgba(245, 158, 11, 0.28)');
+  oilGrad.addColorStop(1, 'rgba(180, 83, 9, 0.42)');
+  ctx.fillStyle = oilGrad;
+  ctx.beginPath();
+  ctx.roundRect(x + 2, oilY, w - 4, y + h - oilY - 2, [0, 0, 10, 10]);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(x + 4, oilY);
+  ctx.quadraticCurveTo(x + w * 0.5, oilY - wave * 1.5, x + w - 4, oilY);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawToothedBeltDrive(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  camY: number,
+  crankY: number,
+  crankDeg: number,
+  camR = 20,
+  crankR = 12
+): void {
+  ctx.save();
+  // Outer rubber belt belt-runs
+  ctx.strokeStyle = '#1E293B';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - camR + 2, camY);
+  ctx.lineTo(x - crankR + 1, crankY);
+  ctx.moveTo(x + camR - 2, camY);
+  ctx.lineTo(x + crankR - 1, crankY);
+  ctx.stroke();
+
+  // Moving cogged belt notches driven linearly by crank angle
+  const dashOffset = -(crankDeg / 360) * 18;
+  ctx.strokeStyle = '#F59E0B';
+  ctx.lineWidth = 3.5;
+  ctx.setLineDash([4, 8]);
+  ctx.lineDashOffset = dashOffset;
+  ctx.beginPath();
+  ctx.moveTo(x - camR + 2, camY);
+  ctx.lineTo(x - crankR + 1, crankY);
+  ctx.stroke();
+
+  ctx.lineDashOffset = -dashOffset;
+  ctx.beginPath();
+  ctx.moveTo(x + camR - 2, camY);
+  ctx.lineTo(x + crankR - 1, crankY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  drawPrecisionGear(ctx, x, camY, camR + 2, camR - 3, 18, crankDeg * 0.5 * DEG_TO_RAD, '#475569', '#CBD5E1');
+  drawPrecisionGear(ctx, x, crankY, crankR + 2, crankR - 2, 12, crankDeg * DEG_TO_RAD, '#64748B', '#F59E0B');
+
+  // Belt tensioner pulley
+  drawPrecisionGear(ctx, x + camR + 2, (camY + crankY) * 0.5, 8, 7, 10, -crankDeg * 1.4 * DEG_TO_RAD, '#334155', '#94A3B8');
+  ctx.restore();
+}
+
+function drawMiniValveAndCam(
+  ctx: CanvasRenderingContext2D,
+  vx: number,
+  deckY: number,
+  lift: number,
+  camRad: number,
+  activeTint: string
+): void {
+  const drop = lift * 9;
+  ctx.save();
+  // Helical valve spring
+  const topY = deckY - 34 + drop;
+  const botY = deckY - 14;
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 1.2;
+  for (let c = 0; c < 4; c++) {
+    const y0 = topY + (c / 4) * (botY - topY);
+    const y1 = topY + ((c + 0.5) / 4) * (botY - topY);
+    const y2 = topY + ((c + 1) / 4) * (botY - topY);
+    ctx.beginPath();
+    ctx.moveTo(vx - 4.5, y0);
+    ctx.lineTo(vx + 4.5, y1);
+    ctx.lineTo(vx - 4.5, y2);
+    ctx.stroke();
+  }
+  // Valve stem & tulip head
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(vx, topY - 2);
+  ctx.lineTo(vx, deckY + drop);
+  ctx.stroke();
+
+  ctx.fillStyle = lift > 0.08 ? activeTint : '#CBD5E1';
+  ctx.beginPath();
+  ctx.moveTo(vx - 8.5, deckY + drop + 1.5);
+  ctx.lineTo(vx + 8.5, deckY + drop + 1.5);
+  ctx.lineTo(vx + 3.5, deckY - 2 + drop);
+  ctx.lineTo(vx - 3.5, deckY - 2 + drop);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cam lobe above spring retainer
+  ctx.translate(vx, deckY - 40);
+  ctx.rotate(camRad);
+  ctx.fillStyle = '#94A3B8';
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, 5.5, Math.PI * 0.25, Math.PI * 1.75);
+  ctx.lineTo(10, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -568,46 +837,123 @@ export function renderEngineCanvas(
 ): void {
   drawBlueprintBackground(ctx, width, height);
 
-  ctx.save();
-  const scale = Math.min(width / 640, height / 490);
-  ctx.translate(width / 2, height / 2);
-  ctx.scale(scale, scale);
-
-  switch (state.engineId) {
-    case 'wankel':
-      drawWankelEngine(ctx, state);
-      break;
-    case 'four_stroke':
-      drawFourStrokeEngine(ctx, state);
-      break;
-    case 'two_stroke':
-      drawTwoStrokeEngine(ctx, state);
-      break;
-    case 'boxer':
-      drawBoxerEngine(ctx, state);
-      break;
-    case 'radial':
-      drawRadialEngine(ctx, state);
-      break;
-    case 'inline_4':
-      drawInline4Engine(ctx, state);
-      break;
-    case 'v_twin':
-      drawVTwinEngine(ctx, state);
-      break;
-    case 'flat_four':
-      drawFlatFourEngine(ctx, state);
-      break;
-    case 'v6':
-      drawVCylinderEngine(ctx, state, 6);
-      break;
-    case 'v8':
-      drawVCylinderEngine(ctx, state, 8);
-      break;
+  if (state.hitRegions) {
+    state.hitRegions.length = 0;
   }
+  const baseTransform = ctx.getTransform();
+  activeBaseInv = baseTransform.inverse();
+  activeHitRegions = state.hitRegions;
 
-  state.particles.draw(ctx);
-  ctx.restore();
+  try {
+    ctx.save();
+    const scale = Math.min(width / 640, height / 490);
+    ctx.translate(width / 2, height / 2);
+    ctx.scale(scale, scale);
+
+    switch (state.engineId) {
+      case 'wankel':
+        drawWankelEngine(ctx, state);
+        break;
+      case 'twin_rotor':
+        drawTwinRotorEngine(ctx, state);
+        break;
+      case 'four_stroke':
+        drawFourStrokeEngine(ctx, state);
+        break;
+      case 'two_stroke':
+        drawTwoStrokeEngine(ctx, state);
+        break;
+      case 'boxer':
+        drawBoxerEngine(ctx, state);
+        break;
+      case 'radial':
+        drawRadialEngine(ctx, state);
+        break;
+      case 'inline_3':
+        drawInlineMultiEngine(ctx, state, 3);
+        break;
+      case 'inline_4':
+        drawInline4Engine(ctx, state);
+        break;
+      case 'inline_5':
+        drawInlineMultiEngine(ctx, state, 5);
+        break;
+      case 'inline_6':
+        drawInlineMultiEngine(ctx, state, 6);
+        break;
+      case 'v_twin':
+        drawVTwinEngine(ctx, state);
+        break;
+      case 'flat_four':
+        drawFlatFourEngine(ctx, state);
+        break;
+      case 'flat_six':
+        drawFlatSixEngine(ctx, state);
+        break;
+      case 'v6':
+        drawVCylinderEngine(ctx, state, 6);
+        break;
+      case 'v8':
+        drawVCylinderEngine(ctx, state, 8);
+        break;
+      case 'v10':
+        drawVMultiCylinderEngine(ctx, state, 10);
+        break;
+      case 'v12':
+        drawVMultiCylinderEngine(ctx, state, 12);
+        break;
+      case 'w12':
+        drawWCylinderEngine(ctx, state, 12);
+        break;
+      case 'w16':
+        drawWCylinderEngine(ctx, state, 16);
+        break;
+      case 'h_block':
+        drawHBlockEngine(ctx, state);
+        break;
+      case 'opposed_piston':
+        drawOpposedPistonEngine(ctx, state);
+        break;
+      case 'gas_turbine':
+        drawGasTurbineEngine(ctx, state);
+        break;
+    }
+
+    drawEngineTechOverlay(
+      ctx,
+      width,
+      height,
+      state.techId,
+      state.throttle ?? 0,
+      state.rpm,
+      state.angleDeg
+    );
+    state.particles.draw(ctx);
+    ctx.restore();
+
+    // Draw hover / selection highlight brackets in CSS pixel space
+    if (activeHitRegions && (state.hoveredComponentId || state.selectedComponentId)) {
+      for (const r of activeHitRegions) {
+        const isSel = r.id === state.selectedComponentId;
+        const isHov = r.id === state.hoveredComponentId && !isSel;
+        if (!isSel && !isHov) continue;
+        const bx = r.kind === 'circle' ? r.x - r.r : r.x;
+        const by = r.kind === 'circle' ? r.y - r.r : r.y;
+        drawSelectionHighlight(
+          ctx,
+          bx,
+          by,
+          r.w,
+          r.h,
+          isSel ? '#FBBF24' : 'rgba(56, 189, 248, 0.85)',
+          isSel
+        );
+      }
+    }
+  } finally {
+    activeBaseInv = null;
+    activeHitRegions = undefined;
+  }
 }
 
 /* ============================================================================
@@ -679,6 +1025,8 @@ function drawWankelEngine(ctx: CanvasRenderingContext2D, state: RenderContextSta
 
   drawManifoldRunner([-184, -116, -138, -92, -76, -58], '#0C1829', -178, -113, 0.52);
   drawManifoldRunner([-184, 114, -138, 90, -76, 56], '#181116', -178, 111, -0.52);
+  hitRect(ctx, 'intake_port', -192, -136, 98, 68);
+  hitRect(ctx, 'exhaust_port', -192, 68, 98, 68);
 
   const outerPts: { x: number; y: number }[] = [];
   const innerPts: { x: number; y: number }[] = [];
@@ -838,6 +1186,7 @@ function drawWankelEngine(ctx: CanvasRenderingContext2D, state: RenderContextSta
 
   drawSparkPlugBody(ctx, 114, -18, -Math.PI / 2);
   drawSparkPlugBody(ctx, 114, 18, -Math.PI / 2);
+  hitRect(ctx, 'spark_plug', 94, -32, 50, 64);
   const sparkChamber = kin.chambers.find((c) => {
     const d = Math.abs(normalizeAngle(c.midDeg - 95 + 180, 360) - 180);
     return d < 18;
@@ -880,6 +1229,7 @@ function drawWankelEngine(ctx: CanvasRenderingContext2D, state: RenderContextSta
   ctx.strokeStyle = '#F1F5F9';
   ctx.lineWidth = 1.8;
   ctx.stroke();
+  hitCircle(ctx, 'rotor', kin.center.x, kin.center.y, R * 0.68);
 
   for (let k = 0; k < 3; k++) {
     const midAngle = kin.rotorAngleRad + (k * 2 * Math.PI) / 3 + Math.PI / 3;
@@ -907,6 +1257,7 @@ function drawWankelEngine(ctx: CanvasRenderingContext2D, state: RenderContextSta
   ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
   ctx.lineWidth = 1.6;
   ctx.stroke();
+  drawRotatingCue(ctx, kin.center.x, kin.center.y, 49, kin.rotorAngleRad - 0.5, 1.1, 'rgba(56, 189, 248, 0.7)');
 
   for (const apex of kin.apexes) {
     const aAngle = Math.atan2(apex.y - kin.center.y, apex.x - kin.center.x);
@@ -925,6 +1276,7 @@ function drawWankelEngine(ctx: CanvasRenderingContext2D, state: RenderContextSta
     ctx.fill();
     ctx.stroke();
     ctx.restore();
+    hitCircle(ctx, 'apex_seals', apex.x, apex.y, 13);
   }
 
   ctx.beginPath();
@@ -950,6 +1302,7 @@ function drawWankelEngine(ctx: CanvasRenderingContext2D, state: RenderContextSta
   ctx.restore();
 
   drawPrecisionGear(ctx, 0, 0, 21, 16, 16, 0, '#475569', '#CBD5E1');
+  hitCircle(ctx, 'stationary_gear', 0, 0, 24);
 
   ctx.save();
   ctx.beginPath();
@@ -970,6 +1323,8 @@ function drawWankelEngine(ctx: CanvasRenderingContext2D, state: RenderContextSta
   ctx.moveTo(0, 0);
   ctx.lineTo(Math.sin(kin.shaftAngleRad) * 9.5, -Math.cos(kin.shaftAngleRad) * 9.5);
   ctx.stroke();
+  drawRotatingCue(ctx, 0, 0, 16, kin.shaftAngleRad - 0.8, 1.4, 'rgba(245, 158, 11, 0.85)');
+  hitCircle(ctx, 'eccentric_shaft', 0, 0, 15);
   ctx.restore();
 
   if (state.showLabels) {
@@ -1053,8 +1408,11 @@ function drawFourStrokeEngine(ctx: CanvasRenderingContext2D, state: RenderContex
   };
 
   drawMachinedWall(ctx, -boreHalfW - 34, deckY - 64, (boreHalfW + 34) * 2, 42, [6, 6, 0, 0], 'head');
+  drawTransparentCover(ctx, -56, deckY - 102, 112, 40, [8, 8, 2, 2]);
   drawPortPipe(-1, '#0C1829');
   drawPortPipe(1, '#191117');
+  hitRect(ctx, 'intake_port', -165, deckY - 65, 118, 46);
+  hitRect(ctx, 'exhaust_port', 47, deckY - 65, 118, 46);
   drawHexBolt(ctx, -boreHalfW - 18, deckY - 46, 3.5);
   drawHexBolt(ctx, boreHalfW + 18, deckY - 46, 3.5);
 
@@ -1084,7 +1442,8 @@ function drawFourStrokeEngine(ctx: CanvasRenderingContext2D, state: RenderContex
     8
   );
 
-  // Crankcase bowl
+  // Oil Sump + Crankcase bowl
+  drawOilSump(ctx, -78, crankCenterY + 34, 156, 56, norm);
   ctx.beginPath();
   ctx.arc(0, crankCenterY, 74, 0, Math.PI * 2);
   ctx.fillStyle = '#090E17';
@@ -1177,6 +1536,8 @@ function drawFourStrokeEngine(ctx: CanvasRenderingContext2D, state: RenderContex
 
   drawValveWithSpring(-26, intakeLift, intakeLift > 0.05 ? '#38BDF8' : '#CBD5E1');
   drawValveWithSpring(26, exhaustLift, exhaustLift > 0.05 ? '#FB7185' : '#CBD5E1');
+  hitRect(ctx, 'intake_valve', -42, deckY - 72, 32, 74);
+  hitRect(ctx, 'exhaust_valve', 10, deckY - 72, 32, 74);
 
   const drawCamLobe = (cx: number, cy: number, camAngleRad: number) => {
     ctx.save();
@@ -1203,15 +1564,19 @@ function drawFourStrokeEngine(ctx: CanvasRenderingContext2D, state: RenderContex
   const camRad = norm * 0.5 * DEG_TO_RAD;
   drawCamLobe(-26, deckY - 82, camRad + Math.PI * 0.25);
   drawCamLobe(26, deckY - 82, camRad - Math.PI * 0.75);
+  hitRect(ctx, 'camshaft', -46, deckY - 102, 92, 32);
 
   drawSparkPlugBody(ctx, 0, deckY - 2, Math.PI);
+  hitRect(ctx, 'spark_plug', -10, deckY - 28, 20, 36);
   const sparkDist = Math.abs(norm - 360);
   if (sparkDist < 22) {
     drawSparkArc(ctx, 0, deckY + 4, 0, 1, 1 - sparkDist / 22);
   }
 
   drawMachinedPiston(ctx, 0, pistonCrownY, (boreHalfW - 2.5) * 2, 50, 'up');
+  hitRect(ctx, 'piston', -(boreHalfW - 2), pistonCrownY, (boreHalfW - 2) * 2, 50);
   drawIBeamRod(ctx, 0, wristPinY, crankPinX, crankPinY, 12, 13, 8.5);
+  hitRect(ctx, 'connecting_rod', Math.min(0, crankPinX) - 12, Math.min(wristPinY, crankPinY), Math.abs(crankPinX) + 24, Math.abs(crankPinY - wristPinY) + 12);
 
   ctx.fillStyle = '#F59E0B';
   ctx.strokeStyle = '#0F172A';
@@ -1239,6 +1604,7 @@ function drawFourStrokeEngine(ctx: CanvasRenderingContext2D, state: RenderContex
   ctx.stroke();
   ctx.restore();
 
+  drawRotatingCue(ctx, 0, crankCenterY, 56, norm * DEG_TO_RAD - 0.9, 1.35, 'rgba(245, 158, 11, 0.8)');
   ctx.fillStyle = '#E2E8F0';
   ctx.beginPath();
   ctx.arc(0, crankCenterY, 9.5, 0, Math.PI * 2);
@@ -1247,6 +1613,7 @@ function drawFourStrokeEngine(ctx: CanvasRenderingContext2D, state: RenderContex
   ctx.beginPath();
   ctx.arc(crankPinX, crankPinY, 8, 0, Math.PI * 2);
   ctx.fill();
+  hitCircle(ctx, 'crankshaft', 0, crankCenterY, 50);
 
   if (state.showLabels) {
     drawCalloutTag(ctx, -172, deckY - 84, 'INTAKE VALVE', '#38BDF8', 'center', { x: -34, y: deckY - 62 });
@@ -1323,6 +1690,7 @@ function drawTwoStrokeEngine(ctx: CanvasRenderingContext2D, state: RenderContext
   ctx.quadraticCurveTo(-boreHalfW - 22, transferPortTop + 14, -boreHalfW + 2, transferPortTop + 10);
   ctx.stroke();
   ctx.restore();
+  hitRect(ctx, 'transfer_port', -boreHalfW - 36, transferPortTop - 6, 36, crankCenterY - transferPortTop - 20);
 
   // Exhaust port & flared pipe on right
   ctx.fillStyle = '#475569';
@@ -1334,6 +1702,7 @@ function drawTwoStrokeEngine(ctx: CanvasRenderingContext2D, state: RenderContext
   ctx.lineWidth = 1.2;
   ctx.fillRect(boreHalfW + 76, exhaustPortTop - 6, 7, 38);
   ctx.strokeRect(boreHalfW + 76, exhaustPortTop - 6, 7, 38);
+  hitRect(ctx, 'exhaust_port', boreHalfW, exhaustPortTop - 8, 86, 42);
 
   // Reed intake tract
   ctx.fillStyle = '#475569';
@@ -1352,6 +1721,7 @@ function drawTwoStrokeEngine(ctx: CanvasRenderingContext2D, state: RenderContext
   ctx.lineTo(-72 + reedOpen * 13, crankCenterY + 2);
   ctx.stroke();
   ctx.restore();
+  hitRect(ctx, 'reed_valve', -140, crankCenterY - 20, 82, 40);
 
   ctx.fillStyle = '#090E17';
   ctx.fillRect(-boreHalfW, deckY - 2, boreHalfW * 2, crankCenterY - deckY);
@@ -1405,14 +1775,34 @@ function drawTwoStrokeEngine(ctx: CanvasRenderingContext2D, state: RenderContext
   }
 
   drawSparkPlugBody(ctx, 0, deckY - 2, Math.PI);
+  hitRect(ctx, 'spark_plug', -10, deckY - 28, 20, 36);
   const sparkDist = Math.min(norm, 360 - norm);
   if (sparkDist < 20) {
     drawSparkArc(ctx, 0, deckY + 4, 0, 1, 1 - sparkDist / 20);
   }
 
   drawMachinedPiston(ctx, 0, pistonCrownY, (boreHalfW - 2.5) * 2, pistonSkirtY - pistonCrownY, 'up');
+  hitRect(ctx, 'piston', -(boreHalfW - 2), pistonCrownY, (boreHalfW - 2) * 2, pistonSkirtY - pistonCrownY);
   drawIBeamRod(ctx, 0, wristPinY, crankPinX, crankPinY, 10.5, 12, 8);
+  hitRect(ctx, 'connecting_rod', Math.min(0, crankPinX) - 12, Math.min(wristPinY, crankPinY), Math.abs(crankPinX) + 24, Math.abs(crankPinY - wristPinY) + 12);
 
+  // Rotating counterweight web inside crankcase
+  ctx.save();
+  ctx.translate(0, crankCenterY);
+  ctx.rotate(norm * DEG_TO_RAD);
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, 48, 0.35, Math.PI - 0.35);
+  ctx.lineTo(-9, -40);
+  ctx.lineTo(9, -40);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  drawRotatingCue(ctx, 0, crankCenterY, 54, norm * DEG_TO_RAD - 0.8, 1.3, 'rgba(245, 158, 11, 0.8)');
   ctx.fillStyle = '#E2E8F0';
   ctx.beginPath();
   ctx.arc(0, crankCenterY, 10, 0, Math.PI * 2);
@@ -1421,6 +1811,7 @@ function drawTwoStrokeEngine(ctx: CanvasRenderingContext2D, state: RenderContext
   ctx.beginPath();
   ctx.arc(crankPinX, crankPinY, 8, 0, Math.PI * 2);
   ctx.fill();
+  hitCircle(ctx, 'crankshaft', 0, crankCenterY, 48);
 
   if (state.showLabels) {
     drawCalloutTag(ctx, -172, transferPortTop + 8, 'TRANSFER PORT', '#38BDF8', 'center', { x: -boreHalfW - 14, y: transferPortTop + 8 });
@@ -1536,6 +1927,8 @@ function drawBoxerEngine(ctx: CanvasRenderingContext2D, state: RenderContextStat
     drawMachinedWall(ctx, headX, -boreHalfH - 20, 26, (boreHalfH + 20) * 2, 4, 'head');
     drawHexBolt(ctx, headX + 13, -boreHalfH - 11, 3.1);
     drawHexBolt(ctx, headX + 13, boreHalfH + 11, 3.1);
+    hitRect(ctx, 'intake_port', headOuterX + (dir === -1 ? -40 : 0), -36, 40, 26);
+    hitRect(ctx, 'exhaust_port', headOuterX + (dir === -1 ? -40 : 0), 10, 40, 26);
 
     ctx.fillStyle = '#090E17';
     ctx.fillRect(xStart, -boreHalfH, wallLen, boreHalfH * 2);
@@ -1550,6 +1943,15 @@ function drawBoxerEngine(ctx: CanvasRenderingContext2D, state: RenderContextStat
       ctx.fillRect(crownX, -boreHalfH, Math.max(4, headDist - crownX), boreHalfH * 2);
     }
 
+    // Animated intake (top) & exhaust (bottom) poppet valves inside Boxer cylinder head
+    const bankDeg = dir === -1 ? norm : normalizeAngle(norm + 360, 720);
+    const { intakeLift, exhaustLift } = getFourStrokeValveLifts(bankDeg);
+    ctx.save();
+    ctx.rotate(dir === -1 ? -Math.PI / 2 : Math.PI / 2);
+    drawMiniValveAndCam(ctx, dir === -1 ? 18 : -18, -headDist, intakeLift, bankDeg * 0.5 * DEG_TO_RAD, '#38BDF8');
+    drawMiniValveAndCam(ctx, dir === -1 ? -18 : 18, -headDist, exhaustLift, bankDeg * 0.5 * DEG_TO_RAD - Math.PI * 0.5, '#FB7185');
+    ctx.restore();
+
     if (state.emitParticles && Math.random() < Math.min(0.9, 0.25 + state.rpm / 6500)) {
       if (phase === 'intake') {
         state.particles.emit(headOuterX + dir * 24, -26, -dir * 85, 16, 'intake', 2.2, 0.42);
@@ -1561,15 +1963,18 @@ function drawBoxerEngine(ctx: CanvasRenderingContext2D, state: RenderContextStat
     }
 
     drawSparkPlugBody(ctx, dir * headDist, 0, dir === -1 ? Math.PI / 2 : -Math.PI / 2);
+    hitCircle(ctx, 'spark_plug', dir * headDist, 0, 14);
     if (sparkIntensity > 0.05) {
       drawSparkArc(ctx, dir * (headDist - 4), 0, -dir, 0, sparkIntensity);
     }
 
     drawMachinedPiston(ctx, crownX, 0, (boreHalfH - 2.5) * 2, 40, dir === -1 ? 'left' : 'right');
+    hitCircle(ctx, 'piston', wristX, 0, boreHalfH * 0.85);
 
     const pinX = dir * (r * Math.cos(norm * DEG_TO_RAD));
     const pinY = dir === -1 ? r * Math.sin(norm * DEG_TO_RAD) : -r * Math.sin(norm * DEG_TO_RAD);
     drawIBeamRod(ctx, wristX, 0, pinX, pinY, 10, 11, 7.5);
+    hitRect(ctx, 'connecting_rod', Math.min(wristX, pinX) - 8, Math.min(0, pinY) - 8, Math.abs(pinX - wristX) + 16, Math.abs(pinY) + 16);
 
     ctx.fillStyle = '#F59E0B';
     ctx.beginPath();
@@ -1600,10 +2005,12 @@ function drawBoxerEngine(ctx: CanvasRenderingContext2D, state: RenderContextStat
   ctx.lineTo(-lx, -ly);
   ctx.stroke();
 
+  drawRotatingCue(ctx, 0, 0, 44, norm * DEG_TO_RAD - 0.8, 1.35, 'rgba(245, 158, 11, 0.78)');
   ctx.fillStyle = '#E2E8F0';
   ctx.beginPath();
   ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
   ctx.fill();
+  hitCircle(ctx, 'crankshaft', 0, 0, 40);
 
   if (state.showLabels) {
     drawCalloutTag(ctx, 0, 90, '180° OPPOSED BALANCE', '#F59E0B');
@@ -1684,13 +2091,19 @@ function drawRadialEngine(ctx: CanvasRenderingContext2D, state: RenderContextSta
     ctx.fillStyle = pColor.fill;
     ctx.fillRect(-boreHalfW, -headDist, boreHalfW * 2, Math.max(3, crownY + headDist));
 
+    const { intakeLift, exhaustLift } = getFourStrokeValveLifts(cyl.cycleDeg);
+    drawMiniValveAndCam(ctx, -13, -headDist, intakeLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD, '#38BDF8');
+    drawMiniValveAndCam(ctx, 13, -headDist, exhaustLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD - Math.PI * 0.5, '#FB7185');
+
     drawSparkPlugBody(ctx, 0, -headDist, Math.PI);
+    hitCircle(ctx, 'spark_plug', 0, -headDist - 4, 11);
     const sparkDist = Math.abs(cyl.cycleDeg - 360);
     if (sparkDist < 20) {
       drawSparkArc(ctx, 0, -headDist + 4, 0, 1, 1 - sparkDist / 20);
     }
 
     drawMachinedPiston(ctx, 0, crownY, (boreHalfW - 2) * 2, 30, 'up');
+    hitCircle(ctx, 'piston', 0, wristY, boreHalfW * 0.9);
     ctx.restore();
 
     const wx = kin.pistonDistance * Math.sin(cylRad);
@@ -1733,6 +2146,7 @@ function drawRadialEngine(ctx: CanvasRenderingContext2D, state: RenderContextSta
   }
 
   drawIBeamRod(ctx, masterWrist.x, masterWrist.y, crankPinX, crankPinY, 9.2, 18, 6.5);
+  hitCircle(ctx, 'master_rod', crankPinX, crankPinY, knuckleR + 12);
 
   const hubGrad = ctx.createRadialGradient(crankPinX - 4, crankPinY - 4, 2, crankPinX, crankPinY, knuckleR + 3);
   hubGrad.addColorStop(0, '#94A3B8');
@@ -1745,6 +2159,7 @@ function drawRadialEngine(ctx: CanvasRenderingContext2D, state: RenderContextSta
   ctx.fill();
   ctx.stroke();
 
+  drawRotatingCue(ctx, 0, 0, 44, norm * DEG_TO_RAD - 0.7, 1.25, 'rgba(245, 158, 11, 0.8)');
   ctx.fillStyle = '#F59E0B';
   ctx.beginPath();
   ctx.arc(crankPinX, crankPinY, 8, 0, Math.PI * 2);
@@ -1753,6 +2168,7 @@ function drawRadialEngine(ctx: CanvasRenderingContext2D, state: RenderContextSta
   ctx.beginPath();
   ctx.arc(0, 0, 9, 0, Math.PI * 2);
   ctx.fill();
+  hitCircle(ctx, 'crankshaft', 0, 0, 22);
   ctx.restore();
 }
 
@@ -1772,9 +2188,11 @@ function drawInline4Engine(ctx: CanvasRenderingContext2D, state: RenderContextSt
   ctx.translate(-64, -18);
   ctx.scale(0.92, 0.92);
 
-  // Cylinder block cutaway frame
+  // Cylinder block cutaway frame + transparent DOHC valve cover + oil sump
   drawMachinedWall(ctx, -182, deckY - 42, 364, 42, [6, 6, 0, 0], 'head');
+  drawTransparentCover(ctx, -178, deckY - 76, 356, 36, [8, 8, 2, 2]);
   drawMachinedWall(ctx, -182, deckY, 364, crankCenterY - deckY + 40, [0, 0, 8, 8], 'aluminum');
+  drawOilSump(ctx, -172, crankCenterY + 34, 344, 40, norm);
 
   // Exhaust collector header along right/rear exit
   ctx.save();
@@ -1807,39 +2225,35 @@ function drawInline4Engine(ctx: CanvasRenderingContext2D, state: RenderContextSt
   ctx.moveTo(-194, crankCenterY);
   ctx.lineTo(192, crankCenterY);
   ctx.stroke();
+  hitRect(ctx, 'crankshaft', -168, crankCenterY - 26, 336, 52);
 
-  // Left-side Toothed Timing Belt + Cam Gear + Crank Pulley (honoring Image 2!)
+  // Left-side Toothed Timing Belt with animated teeth + Cam Gear + Crank Pulley
   const camGearY = deckY - 58;
   const beltX = -194;
-  ctx.save();
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 11;
-  ctx.beginPath();
-  ctx.moveTo(beltX - 18, camGearY);
-  ctx.lineTo(beltX - 10, crankCenterY);
-  ctx.moveTo(beltX + 18, camGearY);
-  ctx.lineTo(beltX + 10, crankCenterY);
-  ctx.stroke();
+  drawToothedBeltDrive(ctx, beltX, camGearY, crankCenterY, norm, 20, 12);
+  hitRect(ctx, 'timing_belt', beltX - 24, camGearY - 22, 48, crankCenterY - camGearY + 38);
 
-  drawPrecisionGear(ctx, beltX, camGearY, 22, 17, 18, (norm * 0.5) * DEG_TO_RAD, '#475569', '#CBD5E1');
-  drawPrecisionGear(ctx, beltX, crankCenterY, 13, 10, 12, norm * DEG_TO_RAD, '#64748B', '#F59E0B');
-  ctx.restore();
-
-  // Right-side Spinning Flywheel
+  // Right-side Spinning Flywheel with ring gear teeth
   ctx.save();
   ctx.translate(186, crankCenterY);
   ctx.fillStyle = '#334155';
   ctx.strokeStyle = '#CBD5E1';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.ellipse(0, 0, 11, 46, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, 12, 46, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  const fwMarkerY = Math.sin(norm * DEG_TO_RAD) * 36;
-  ctx.fillStyle = '#F59E0B';
-  ctx.beginPath();
-  ctx.arc(0, fwMarkerY, 3.5, 0, Math.PI * 2);
-  ctx.fill();
+  // Animated starter ring teeth along rim
+  ctx.strokeStyle = '#F59E0B';
+  ctx.lineWidth = 2;
+  for (let t = -3; t <= 3; t++) {
+    const ty = Math.sin(norm * DEG_TO_RAD + t * 0.45) * 40;
+    ctx.beginPath();
+    ctx.moveTo(-10, ty);
+    ctx.lineTo(-14, ty);
+    ctx.stroke();
+  }
+  hitRect(ctx, 'flywheel', -14, -48, 28, 96);
   ctx.restore();
 
   // Overhead camshaft spanning all 4 cylinders
@@ -1849,6 +2263,7 @@ function drawInline4Engine(ctx: CanvasRenderingContext2D, state: RenderContextSt
   ctx.moveTo(-194, camGearY);
   ctx.lineTo(160, camGearY);
   ctx.stroke();
+  hitRect(ctx, 'camshaft', -164, camGearY - 14, 324, 28);
 
   const xSpacing = 92;
   const startX = -138;
@@ -1871,27 +2286,29 @@ function drawInline4Engine(ctx: CanvasRenderingContext2D, state: RenderContextSt
     ctx.fillStyle = pColor.fill;
     ctx.fillRect(cx - boreHalfW + 1, deckY + 1, boreHalfW * 2 - 2, Math.max(4, crownY - deckY));
 
-    // Cam lobe above cylinder
+    // Animated intake & exhaust valves per cylinder
+    const { intakeLift, exhaustLift } = getFourStrokeValveLifts(cyl.cycleDeg);
     const camRad = (cyl.cycleDeg * 0.5) * DEG_TO_RAD;
-    ctx.save();
-    ctx.translate(cx, camGearY);
-    ctx.rotate(camRad);
-    ctx.fillStyle = '#94A3B8';
-    ctx.beginPath();
-    ctx.ellipse(0, 3, 6, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    drawMiniValveAndCam(ctx, cx - 15, deckY, intakeLift, camRad, '#38BDF8');
+    drawMiniValveAndCam(ctx, cx + 15, deckY, exhaustLift, camRad - Math.PI * 0.5, '#FB7185');
+    if (idx === 0) {
+      hitRect(ctx, 'intake_valve', cx - 24, deckY - 40, 18, 42);
+      hitRect(ctx, 'exhaust_valve', cx + 6, deckY - 40, 18, 42);
+    }
 
     drawSparkPlugBody(ctx, cx, deckY - 2, Math.PI);
+    if (idx === 0) hitRect(ctx, 'spark_plug', cx - 8, deckY - 24, 16, 30);
     if (cyl.sparkIntensity > 0.05) {
       drawSparkArc(ctx, cx, deckY + 4, 0, 1, cyl.sparkIntensity);
     }
 
     drawMachinedPiston(ctx, cx, crownY, (boreHalfW - 2.5) * 2, 34, 'up');
+    hitRect(ctx, 'piston', cx - boreHalfW + 2, crownY, (boreHalfW - 2) * 2, 34);
 
     const pinX = cx + (kin.crankX * 0.25);
     const pinY = crankCenterY + kin.crankY;
     drawIBeamRod(ctx, cx, wristY, pinX, pinY, 8, 9, 6);
+    hitRect(ctx, 'connecting_rod', Math.min(cx, pinX) - 8, wristY, Math.abs(pinX - cx) + 16, Math.max(18, pinY - wristY));
 
     ctx.fillStyle = '#F59E0B';
     ctx.beginPath();
@@ -1907,7 +2324,7 @@ function drawInline4Engine(ctx: CanvasRenderingContext2D, state: RenderContextSt
     }
 
     if (state.showLabels) {
-      const labelY = idx % 2 === 0 ? deckY - 82 : deckY - 108;
+      const labelY = idx % 2 === 0 ? deckY - 92 : deckY - 116;
       const anchorY = deckY - 46;
       drawCalloutTag(ctx, cx, labelY, `#${cyl.cylinderNumber} ${cyl.phase.toUpperCase()}`, pColor.stroke, 'center', {
         x: cx,
@@ -2024,12 +2441,19 @@ function drawVTwinEngine(ctx: CanvasRenderingContext2D, state: RenderContextStat
     ctx.fillStyle = pColor.fill;
     ctx.fillRect(-boreHalfW, -headDist, boreHalfW * 2, Math.max(4, crownY + headDist));
 
+    const { intakeLift, exhaustLift } = getFourStrokeValveLifts(cyl.cycleDeg);
+    drawMiniValveAndCam(ctx, -18, -headDist, intakeLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD, '#38BDF8');
+    drawMiniValveAndCam(ctx, 18, -headDist, exhaustLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD - Math.PI * 0.5, '#FB7185');
+    if (idx === 0) hitRect(ctx, 'camshaft', -30, -headDist - 46, 60, 26);
+
     drawSparkPlugBody(ctx, 0, -headDist, Math.PI);
+    hitCircle(ctx, 'spark_plug', 0, -headDist - 4, 12);
     if (cyl.sparkIntensity > 0.05) {
       drawSparkArc(ctx, 0, -headDist + 4, 0, 1, cyl.sparkIntensity);
     }
 
     drawMachinedPiston(ctx, 0, crownY, (boreHalfW - 2.5) * 2, 38, 'up');
+    hitCircle(ctx, 'piston', 0, wristY, boreHalfW * 0.85);
     ctx.restore();
 
     const wx = kin.pistonDistance * Math.sin(bankRad);
@@ -2046,12 +2470,15 @@ function drawVTwinEngine(ctx: CanvasRenderingContext2D, state: RenderContextStat
   const intakeActive = vCyls.some((c) => c.phase === 'intake');
   drawMachinedWall(ctx, -20, -104, 40, 28, 4, 'head');
   drawFlowArrow(ctx, 0, -142, 0, -104, 0, -56, 'intake', intakeActive ? 0.96 : 0.42, 7.5);
+  hitRect(ctx, 'intake_port', -24, -112, 48, 42);
 
   // Connecting rods meeting on single shared crankpin
   wristPts.forEach((w) => {
     drawIBeamRod(ctx, w.x, w.y, crankPinX, crankPinY, 10, 11, 7.5);
+    hitCircle(ctx, 'connecting_rod', (w.x + crankPinX) * 0.5, (w.y + crankPinY) * 0.5, 18);
   });
 
+  drawRotatingCue(ctx, 0, crankCenterY, 48, norm * DEG_TO_RAD - 0.8, 1.35, 'rgba(245, 158, 11, 0.8)');
   ctx.fillStyle = '#F59E0B';
   ctx.beginPath();
   ctx.arc(crankPinX, crankPinY, 8.5, 0, Math.PI * 2);
@@ -2060,6 +2487,7 @@ function drawVTwinEngine(ctx: CanvasRenderingContext2D, state: RenderContextStat
   ctx.beginPath();
   ctx.arc(0, crankCenterY, 10, 0, Math.PI * 2);
   ctx.fill();
+  hitCircle(ctx, 'crankshaft', 0, crankCenterY, 42);
 
   if (state.showLabels) {
     drawCalloutTag(ctx, 0, -162, 'CENTRAL INTAKE', '#38BDF8');
@@ -2152,16 +2580,27 @@ function drawFlatFourEngine(ctx: CanvasRenderingContext2D, state: RenderContextS
       ctx.fillRect(crownX, cy - boreHalfH, Math.max(3, headDist - crownX), boreHalfH * 2);
     }
 
+    const { intakeLift, exhaustLift } = getFourStrokeValveLifts(cyl.cycleDeg);
+    ctx.save();
+    ctx.translate(0, cy);
+    ctx.rotate(dir === -1 ? -Math.PI / 2 : Math.PI / 2);
+    drawMiniValveAndCam(ctx, dir === -1 ? 11 : -11, -headDist, intakeLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD, '#38BDF8');
+    drawMiniValveAndCam(ctx, dir === -1 ? -11 : 11, -headDist, exhaustLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD - Math.PI * 0.5, '#FB7185');
+    ctx.restore();
+
     drawSparkPlugBody(ctx, dir * headDist, cy, dir === -1 ? Math.PI / 2 : -Math.PI / 2);
+    hitCircle(ctx, 'spark_plug', dir * headDist, cy, 12);
     if (cyl.sparkIntensity > 0.05) {
       drawSparkArc(ctx, dir * (headDist - 4), cy, -dir, 0, cyl.sparkIntensity);
     }
 
     drawMachinedPiston(ctx, crownX, cy, (boreHalfH - 2) * 2, 28, dir === -1 ? 'left' : 'right');
+    hitCircle(ctx, 'piston', wristX, cy, boreHalfH * 0.8);
 
     const pinX = dir * kin.crankX;
     const pinY = cy + kin.crankY * 0.25;
     drawIBeamRod(ctx, wristX, cy, pinX, pinY, 7.5, 8, 5.5);
+    hitCircle(ctx, 'connecting_rod', (wristX + pinX) * 0.5, (cy + pinY) * 0.5, 14);
 
     ctx.fillStyle = '#F59E0B';
     ctx.beginPath();
@@ -2173,6 +2612,7 @@ function drawFlatFourEngine(ctx: CanvasRenderingContext2D, state: RenderContextS
     }
   });
 
+  hitRect(ctx, 'crankshaft', -24, -120, 48, 240);
   if (state.showLabels) {
     drawCalloutTag(ctx, 0, 152, 'FIRING ORDER 1-3-2-4', '#FBBF24');
   }
@@ -2273,12 +2713,24 @@ function drawVCylinderEngine(
     ctx.fillStyle = pColor.fill;
     ctx.fillRect(-boreHalfW, -headDist, boreHalfW * 2, Math.max(4, crownY + headDist));
 
+    const { intakeLift, exhaustLift } = getFourStrokeValveLifts(cyl.cycleDeg);
+    drawMiniValveAndCam(ctx, -16, -headDist, intakeLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD, '#38BDF8');
+    drawMiniValveAndCam(ctx, 16, -headDist, exhaustLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD - Math.PI * 0.5, '#FB7185');
+    if (dir === -1) {
+      hitRect(ctx, 'camshaft', -28, -headDist - 44, 56, 26);
+      hitRect(ctx, 'exhaust_port', -boreHalfW - 48, -headDist + 8, 38, 34);
+    } else {
+      hitRect(ctx, 'exhaust_port', boreHalfW + 10, -headDist + 8, 38, 34);
+    }
+
     drawSparkPlugBody(ctx, 0, -headDist, Math.PI);
+    hitCircle(ctx, 'spark_plug', 0, -headDist - 4, 12);
     if (cyl.sparkIntensity > 0.05) {
       drawSparkArc(ctx, 0, -headDist + 4, 0, 1, cyl.sparkIntensity);
     }
 
     drawMachinedPiston(ctx, 0, crownY, (boreHalfW - 2) * 2, 34, 'up');
+    hitCircle(ctx, 'piston', 0, wristY, boreHalfW * 0.85);
     ctx.restore();
 
     wristPts.push({
@@ -2293,6 +2745,7 @@ function drawVCylinderEngine(
   drawMachinedWall(ctx, -34, -104, 68, 28, 6, 'head');
   drawFlowArrow(ctx, 0, -144, 0, -110, -24, -58, 'intake', anyIntake ? 0.94 : 0.45, 6);
   drawFlowArrow(ctx, 0, -144, 0, -110, 24, -58, 'intake', anyIntake ? 0.94 : 0.45, 6);
+  hitRect(ctx, 'intake_port', -34, -114, 68, 40);
 
   // Connecting rods onto crank throws
   const crankPinX = r * Math.sin(norm * DEG_TO_RAD);
@@ -2302,7 +2755,10 @@ function drawVCylinderEngine(
 
   drawIBeamRod(ctx, wristPts[0].x, wristPts[0].y, crankPinX, crankPinY, 9, 10, 7);
   drawIBeamRod(ctx, wristPts[1].x, wristPts[1].y, secondPinX, secondPinY, 9, 10, 7);
+  hitCircle(ctx, 'connecting_rod', (wristPts[0].x + crankPinX) * 0.5, (wristPts[0].y + crankPinY) * 0.5, 16);
 
+  drawOilSump(ctx, -56, crankCenterY + 34, 112, 34, norm);
+  drawRotatingCue(ctx, 0, crankCenterY, 44, norm * DEG_TO_RAD - 0.8, 1.35, 'rgba(245, 158, 11, 0.8)');
   ctx.fillStyle = '#F59E0B';
   ctx.beginPath();
   ctx.arc(crankPinX, crankPinY, 7.5, 0, Math.PI * 2);
@@ -2316,6 +2772,7 @@ function drawVCylinderEngine(
   ctx.beginPath();
   ctx.arc(0, crankCenterY, 9.5, 0, Math.PI * 2);
   ctx.fill();
+  hitCircle(ctx, 'crankshaft', 0, crankCenterY, 38);
 
   // Live Firing-Order Bank Schematic (all 6 or 8 cylinders synced in real time, clear of tachometer)
   const leftBank = allCyls.filter((c) => c.bank === 'left');
@@ -2360,6 +2817,1138 @@ function drawVCylinderEngine(
       cylCount === 6 ? '60° V6 · FIRING 1-2-3-4-5-6' : '90° V8 · FIRING 1-8-4-3-6-5-7-2',
       '#FBBF24'
     );
+  }
+  ctx.restore();
+}
+
+/* ============================================================================
+ * 11. TWIN-ROTOR WANKEL (13B)
+ * ========================================================================== */
+function drawRotorUnit(
+  ctx: CanvasRenderingContext2D,
+  kin: ReturnType<typeof getWankelKinematics>,
+  R: number,
+  e: number,
+  label: string,
+  state: RenderContextState,
+  isPrimary: boolean
+): void {
+  const outerPts: { x: number; y: number }[] = [];
+  const innerPts: { x: number; y: number }[] = [];
+  const steps = 120;
+  for (let i = 0; i < steps; i++) {
+    const u = (i / steps) * Math.PI * 2;
+    const pt = getWankelHousingPoint(u, R, e);
+    innerPts.push(pt);
+    const len = Math.hypot(pt.x, pt.y);
+    outerPts.push({
+      x: pt.x * ((len + 22) / len),
+      y: pt.y * ((len + 22) / len),
+    });
+  }
+
+  // Bronze cast epitrochoid housing with hatched cutaway + coolant jackets
+  ctx.save();
+  ctx.beginPath();
+  outerPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+  ctx.closePath();
+  const hg = ctx.createLinearGradient(-R, -R, R, R);
+  hg.addColorStop(0, '#9E834E');
+  hg.addColorStop(0.5, '#6F5A32');
+  hg.addColorStop(1, '#46381D');
+  ctx.fillStyle = hg;
+  ctx.fill();
+  ctx.strokeStyle = '#C7AF7A';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  strokeSectionHatching(ctx, -R - 26, -R - 26, R + 26, R + 26, 7, 0.12);
+  ctx.restore();
+
+  // Housing perimeter bolts & water cooling passages
+  for (let b = 0; b < 6; b++) {
+    const u = (b * Math.PI) / 3 + 0.25;
+    const hp = getWankelHousingPoint(u, R, e);
+    const l = Math.hypot(hp.x, hp.y);
+    drawHexBolt(ctx, hp.x * ((l + 15) / l), hp.y * ((l + 15) / l), 2.8);
+  }
+
+  // Inner chamber bore
+  ctx.beginPath();
+  innerPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.fillStyle = '#090E17';
+  ctx.fill();
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Intake / Exhaust flow arrows on each rotor housing
+  const hasIntake = kin.chambers.some((c) => c.phase === 'intake');
+  const hasExhaust = kin.chambers.some((c) => c.phase === 'exhaust');
+  drawFlowArrow(ctx, -R - 30, -R * 0.72, -R * 0.9, -R * 0.56, -R * 0.62, -R * 0.42, 'intake', hasIntake ? 0.94 : 0.4, 5.5);
+  drawFlowArrow(ctx, -R * 0.62, R * 0.42, -R * 0.9, R * 0.56, -R - 32, R * 0.72, 'exhaust', hasExhaust ? 0.94 : 0.4, 5.5);
+  if (isPrimary) {
+    hitRect(ctx, 'intake_port', -R - 34, -R * 0.88, 56, 44);
+    hitRect(ctx, 'exhaust_port', -R - 34, R * 0.42, 56, 44);
+  }
+
+  // Chamber phase highlights
+  kin.chambers.forEach((ch, idx) => {
+    const a1 = kin.apexes[idx];
+    const a2 = kin.apexes[(idx + 1) % 3];
+    const pColor = PHASE_COLORS[ch.phase];
+    ctx.fillStyle = pColor.fill;
+    ctx.beginPath();
+    ctx.moveTo(a1.x, a1.y);
+    const arcSteps = 18;
+    const u1 = a1.u;
+    const u2 = a2.u > u1 ? a2.u : a2.u + Math.PI * 2;
+    for (let s = 1; s <= arcSteps; s++) {
+      const pt = getWankelHousingPoint(u1 + ((u2 - u1) * s) / arcSteps, R, e);
+      ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  // Dual spark plugs on hot combustion wall + ignition arc
+  drawSparkPlugBody(ctx, R - 2, -13, -Math.PI / 2);
+  drawSparkPlugBody(ctx, R - 2, 13, -Math.PI / 2);
+  if (isPrimary) hitRect(ctx, 'spark_plug', R - 16, -24, 34, 48);
+  const sparkChamber = kin.chambers.find((c) => {
+    const d = Math.abs(normalizeAngle(c.midDeg - 95 + 180, 360) - 180);
+    return d < 18;
+  });
+  if (sparkChamber) {
+    const d = Math.abs(normalizeAngle(sparkChamber.midDeg - 95 + 180, 360) - 180);
+    const intensity = 1 - d / 18;
+    drawSparkArc(ctx, R - 14, -13, -1, 0, intensity);
+    drawSparkArc(ctx, R - 14, 13, -1, 0, intensity * 0.85);
+  }
+
+  // Triangular Reuleaux rotor body with metallic radial gradient & combustion pockets
+  ctx.beginPath();
+  kin.apexes.forEach((ap, i) => {
+    const next = kin.apexes[(i + 1) % 3];
+    const midAngle = ap.u + Math.PI / 3;
+    const ctrlR = R * 0.78;
+    const cx = kin.center.x + Math.sin(midAngle) * ctrlR;
+    const cy = kin.center.y - Math.cos(midAngle) * ctrlR;
+    if (i === 0) ctx.moveTo(ap.x, ap.y);
+    ctx.quadraticCurveTo(cx, cy, next.x, next.y);
+  });
+  ctx.closePath();
+  const rg = ctx.createRadialGradient(kin.center.x - 10, kin.center.y - 10, 6, kin.center.x, kin.center.y, R * 0.95);
+  rg.addColorStop(0, '#E2E8F0');
+  rg.addColorStop(0.55, '#94A3B8');
+  rg.addColorStop(1, '#475569');
+  ctx.fillStyle = rg;
+  ctx.fill();
+  ctx.strokeStyle = '#F1F5F9';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  if (isPrimary) hitCircle(ctx, 'rotor', kin.center.x, kin.center.y, R * 0.62);
+
+  // Apex seals
+  kin.apexes.forEach((ap) => {
+    const aAngle = Math.atan2(ap.y - kin.center.y, ap.x - kin.center.x);
+    ctx.save();
+    ctx.translate(ap.x, ap.y);
+    ctx.rotate(aAngle);
+    ctx.fillStyle = '#F59E0B';
+    ctx.strokeStyle = '#FEF08A';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.roundRect(-4, -1.8, 5.5, 3.6, 1.2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    if (isPrimary) hitCircle(ctx, 'apex_seals', ap.x, ap.y, 10);
+  });
+
+  // Internal phasing gear + stationary gear + eccentric lobe
+  drawPrecisionGear(ctx, kin.center.x, kin.center.y, 26, 21, 20, kin.rotorAngleRad, 'rgba(100,116,139,0.4)', '#94A3B8', true);
+  drawPrecisionGear(ctx, 0, 0, 15, 11, 14, 0, '#475569', '#CBD5E1');
+  if (isPrimary) hitCircle(ctx, 'stationary_gear', 0, 0, 18);
+
+  ctx.fillStyle = '#F59E0B';
+  ctx.beginPath();
+  ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  drawRotatingCue(ctx, 0, 0, 13, kin.shaftAngleRad - 0.7, 1.3, 'rgba(245, 158, 11, 0.85)');
+  if (isPrimary) hitCircle(ctx, 'eccentric_shaft', 0, 0, 12);
+
+  if (state.showLabels) {
+    drawCalloutTag(ctx, 0, R + 34, label, '#FBBF24');
+  }
+}
+
+function drawTwinRotorEngine(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
+  const R = 76;
+  const e = 11.5;
+  const { rotor1, rotor2 } = getTwinRotorKinematics(state.angleDeg, R, e);
+
+  ctx.save();
+  ctx.translate(-22, -6);
+
+  // Common eccentric shaft + center iron intermediate plate
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(-148, 0);
+  ctx.lineTo(148, 0);
+  ctx.stroke();
+
+  drawMachinedWall(ctx, -10, -84, 20, 168, 4, 'head');
+  drawHexBolt(ctx, 0, -72, 2.8);
+  drawHexBolt(ctx, 0, 72, 2.8);
+
+  ctx.save();
+  ctx.translate(-132, 0);
+  drawRotorUnit(ctx, rotor1, R, e, 'ROTOR 1 (0°)', state, true);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(132, 0);
+  drawRotorUnit(ctx, rotor2, R, e, 'ROTOR 2 (180°)', state, false);
+  ctx.restore();
+
+  if (state.showLabels) {
+    drawCalloutTag(ctx, 0, -124, 'SHARED ECCENTRIC SHAFT · 180° PHASED', '#38BDF8');
+  }
+  ctx.restore();
+}
+
+/* ============================================================================
+ * 12, 13, 14. INLINE-3, INLINE-5 & INLINE-6 (Full DOHC + Timing + Sump)
+ * ========================================================================== */
+function drawInlineMultiEngine(
+  ctx: CanvasRenderingContext2D,
+  state: RenderContextState,
+  cylCount: 3 | 5 | 6
+): void {
+  const norm = normalizeAngle(state.angleDeg, 720);
+  const cyls =
+    cylCount === 3
+      ? getInline3CylinderStates(norm)
+      : cylCount === 5
+        ? getInline5CylinderStates(norm)
+        : getInline6CylinderStates(norm);
+  const r = 24;
+  const L = 78;
+  const crankCenterY = 98;
+  const deckY = crankCenterY - (L + r) - 30;
+  const xSpacing = cylCount === 6 ? 68 : cylCount === 5 ? 78 : 104;
+  const totalSpan = (cylCount - 1) * xSpacing;
+  const startX = -totalSpan / 2;
+  const boreHalfW = cylCount === 6 ? 23 : cylCount === 5 ? 26 : 32;
+  const blockW = totalSpan + boreHalfW * 2 + 44;
+
+  ctx.save();
+  ctx.translate(cylCount >= 5 ? -44 : -24, -14);
+  ctx.scale(cylCount === 6 ? 0.86 : 0.92, cylCount === 6 ? 0.86 : 0.92);
+
+  // Head + transparent DOHC valve cover + cylinder block + oil sump
+  drawMachinedWall(ctx, -blockW / 2, deckY - 40, blockW, 40, [6, 6, 0, 0], 'head');
+  drawTransparentCover(ctx, -blockW / 2 + 6, deckY - 72, blockW - 12, 34, [8, 8, 2, 2]);
+  drawMachinedWall(ctx, -blockW / 2, deckY, blockW, crankCenterY - deckY + 38, [0, 0, 8, 8], 'aluminum');
+  drawOilSump(ctx, -blockW / 2 + 12, crankCenterY + 32, blockW - 24, 36, norm);
+
+  // Exhaust manifold collector exiting right
+  const anyIntake = cyls.some((c) => c.phase === 'intake');
+  const anyExhaust = cyls.some((c) => c.phase === 'exhaust');
+  ctx.save();
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 20;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(blockW / 2 - 12, deckY - 20);
+  ctx.quadraticCurveTo(blockW / 2 + 44, deckY - 18, blockW / 2 + 58, deckY + 30);
+  ctx.stroke();
+  ctx.strokeStyle = '#191117';
+  ctx.lineWidth = 12;
+  ctx.beginPath();
+  ctx.moveTo(blockW / 2 - 12, deckY - 20);
+  ctx.quadraticCurveTo(blockW / 2 + 44, deckY - 18, blockW / 2 + 58, deckY + 30);
+  ctx.stroke();
+  ctx.restore();
+  drawFlowArrow(ctx, -blockW / 2 - 42, deckY - 24, -blockW / 2 - 16, deckY - 22, -blockW / 2 + 14, deckY - 20, 'intake', anyIntake ? 0.96 : 0.4, 6.5);
+  drawFlowArrow(ctx, blockW / 2 + 10, deckY - 18, blockW / 2 + 44, deckY - 10, blockW / 2 + 64, deckY + 46, 'exhaust', anyExhaust ? 0.96 : 0.4, 6.5);
+
+  // Crankcase cavity & shaft
+  ctx.fillStyle = '#090E17';
+  ctx.fillRect(-blockW / 2 + 10, crankCenterY - 28, blockW - 20, 56);
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(-blockW / 2 - 14, crankCenterY);
+  ctx.lineTo(blockW / 2 + 18, crankCenterY);
+  ctx.stroke();
+  hitRect(ctx, 'crankshaft', -blockW / 2 + 10, crankCenterY - 24, blockW - 20, 48);
+
+  // Left toothed timing belt drive
+  const camGearY = deckY - 56;
+  const beltX = -blockW / 2 - 14;
+  drawToothedBeltDrive(ctx, beltX, camGearY, crankCenterY, norm, 18, 11);
+  hitRect(ctx, 'timing_belt', beltX - 20, camGearY - 20, 40, crankCenterY - camGearY + 36);
+
+  // Right flywheel
+  ctx.save();
+  ctx.translate(blockW / 2 + 12, crankCenterY);
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 10, 40, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  hitRect(ctx, 'flywheel', -12, -42, 24, 84);
+  ctx.restore();
+
+  // Overhead camshaft rail
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.moveTo(beltX, camGearY);
+  ctx.lineTo(blockW / 2 - 10, camGearY);
+  ctx.stroke();
+  hitRect(ctx, 'camshaft', -blockW / 2 + 6, camGearY - 12, blockW - 16, 24);
+
+  cyls.forEach((cyl, idx) => {
+    const cx = startX + idx * xSpacing;
+    const kin = getSliderCrankKinematics(cyl.cycleDeg, r, L);
+    const wristY = crankCenterY - kin.pistonDistance;
+    const crownY = wristY - 14;
+    const pColor = PHASE_COLORS[cyl.phase];
+
+    ctx.fillStyle = '#090E17';
+    ctx.fillRect(cx - boreHalfW, deckY, boreHalfW * 2, crankCenterY - deckY - 10);
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1.3;
+    ctx.strokeRect(cx - boreHalfW, deckY, boreHalfW * 2, crankCenterY - deckY - 10);
+
+    ctx.fillStyle = pColor.fill;
+    ctx.fillRect(cx - boreHalfW + 1, deckY + 1, boreHalfW * 2 - 2, Math.max(4, crownY - deckY));
+
+    const { intakeLift, exhaustLift } = getFourStrokeValveLifts(cyl.cycleDeg);
+    const camRad = cyl.cycleDeg * 0.5 * DEG_TO_RAD;
+    drawMiniValveAndCam(ctx, cx - boreHalfW * 0.48, deckY, intakeLift, camRad, '#38BDF8');
+    drawMiniValveAndCam(ctx, cx + boreHalfW * 0.48, deckY, exhaustLift, camRad - Math.PI * 0.5, '#FB7185');
+    if (idx === 0) {
+      hitRect(ctx, 'intake_valve', cx - boreHalfW * 0.7, deckY - 38, 16, 40);
+      hitRect(ctx, 'exhaust_valve', cx + boreHalfW * 0.2, deckY - 38, 16, 40);
+    }
+
+    drawSparkPlugBody(ctx, cx, deckY - 2, Math.PI);
+    if (idx === 0) hitRect(ctx, 'spark_plug', cx - 8, deckY - 24, 16, 30);
+    if (cyl.sparkIntensity > 0.05) {
+      drawSparkArc(ctx, cx, deckY + 4, 0, 1, cyl.sparkIntensity);
+    }
+
+    drawMachinedPiston(ctx, cx, crownY, (boreHalfW - 2) * 2, 30, 'up');
+    hitRect(ctx, 'piston', cx - boreHalfW + 2, crownY, (boreHalfW - 2) * 2, 30);
+
+    const pinX = cx + kin.crankX * 0.22;
+    const pinY = crankCenterY + kin.crankY;
+    drawIBeamRod(ctx, cx, wristY, pinX, pinY, 7, 8, 5.5);
+    hitRect(ctx, 'connecting_rod', Math.min(cx, pinX) - 7, wristY, Math.abs(pinX - cx) + 14, Math.max(16, pinY - wristY));
+
+    ctx.fillStyle = '#F59E0B';
+    ctx.beginPath();
+    ctx.arc(pinX, pinY, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (state.emitParticles && Math.random() < 0.25) {
+      if (cyl.phase === 'power' && cyl.cycleDeg < 430) {
+        state.particles.emit(cx - 24, deckY + 8, (Math.random() - 0.5) * 22, 36, 'spark', 2.1, 0.3);
+      } else if (cyl.phase === 'exhaust') {
+        state.particles.emit(blockW / 2 + 24, deckY - 12, 75, 42, 'exhaust', 2.2, 0.42);
+      }
+    }
+
+    if (state.showLabels) {
+      const labelY = idx % 2 === 0 ? deckY - 90 : deckY - 114;
+      drawCalloutTag(ctx, cx, labelY, `#${cyl.cylinderNumber} ${cyl.phase.toUpperCase()}`, pColor.stroke, 'center', {
+        x: cx,
+        y: deckY - 42,
+      });
+    }
+  });
+
+  if (state.showLabels) {
+    const order =
+      cylCount === 3 ? '1-2-3' : cylCount === 5 ? '1-2-4-5-3' : '1-5-3-6-2-4';
+    drawCalloutTag(ctx, 0, crankCenterY + 84, `INLINE-${cylCount} · FIRING ${order}`, '#FBBF24');
+  }
+  ctx.restore();
+}
+
+/* ============================================================================
+ * 15. FLAT-SIX BOXER ENGINE
+ * ========================================================================== */
+function drawFlatSixEngine(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
+  const norm = normalizeAngle(state.angleDeg, 720);
+  const cyls = getFlatSixCylinderStates(norm);
+  const r = 22;
+  const L = 70;
+  const boreHalfH = 22;
+  const headDist = L + r + 22;
+
+  ctx.save();
+  ctx.translate(-24, -8);
+  ctx.scale(0.9, 0.9);
+
+  drawMachinedWall(ctx, -40, -138, 80, 276, 8, 'head');
+  ctx.fillStyle = '#090E17';
+  ctx.fillRect(-30, -130, 60, 260);
+
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(0, -142);
+  ctx.lineTo(0, 142);
+  ctx.stroke();
+  hitRect(ctx, 'crankshaft', -24, -132, 48, 264);
+
+  const pairY = [-84, 0, 84];
+  const rightBank = [cyls[0], cyls[2], cyls[4]]; // #1, #3, #5
+  const leftBank = [cyls[1], cyls[3], cyls[5]]; // #2, #4, #6
+
+  const banks: { cyl: MultiCylinderState; dir: -1 | 1; cy: number }[] = [
+    { cyl: leftBank[0], dir: -1, cy: pairY[0] },
+    { cyl: rightBank[0], dir: 1, cy: pairY[0] },
+    { cyl: leftBank[1], dir: -1, cy: pairY[1] },
+    { cyl: rightBank[1], dir: 1, cy: pairY[1] },
+    { cyl: leftBank[2], dir: -1, cy: pairY[2] },
+    { cyl: rightBank[2], dir: 1, cy: pairY[2] },
+  ];
+
+  banks.forEach(({ cyl, dir, cy }) => {
+    const kin = getSliderCrankKinematics(cyl.cycleDeg, r, L);
+    const pColor = PHASE_COLORS[cyl.phase];
+    const xStart = dir === -1 ? -headDist : 36;
+    const wallLen = headDist - 36;
+
+    drawMachinedWall(ctx, xStart, cy - boreHalfH - 12, wallLen, 12, 2, 'aluminum');
+    drawMachinedWall(ctx, xStart, cy + boreHalfH, wallLen, 12, 2, 'aluminum');
+    const headX = dir === -1 ? -headDist - 18 : headDist;
+    drawMachinedWall(ctx, headX, cy - boreHalfH - 12, 18, (boreHalfH + 12) * 2, 3, 'head');
+
+    drawFlowArrow(ctx, headX + dir * 48, cy - 15, headX + dir * 24, cy - 12, headX + dir * 6, cy - 8, 'intake', cyl.phase === 'intake' ? 0.95 : 0.3, 4.5);
+    drawFlowArrow(ctx, headX + dir * 4, cy + 8, headX + dir * 24, cy + 12, headX + dir * 50, cy + 16, 'exhaust', cyl.phase === 'exhaust' ? 0.95 : 0.3, 4.5);
+    if (cy === 0 && dir === -1) hitRect(ctx, 'intake_port', headX - 42, cy - 22, 42, 20);
+    if (cy === 0 && dir === 1) hitRect(ctx, 'exhaust_port', headX, cy + 2, 42, 20);
+
+    ctx.fillStyle = '#090E17';
+    ctx.fillRect(xStart, cy - boreHalfH, wallLen, boreHalfH * 2);
+
+    const wristX = dir * kin.pistonDistance;
+    const crownX = wristX + dir * 12;
+    ctx.fillStyle = pColor.fill;
+    if (dir === -1) {
+      ctx.fillRect(-headDist, cy - boreHalfH, Math.max(3, crownX + headDist), boreHalfH * 2);
+    } else {
+      ctx.fillRect(crownX, cy - boreHalfH, Math.max(3, headDist - crownX), boreHalfH * 2);
+    }
+
+    const { intakeLift, exhaustLift } = getFourStrokeValveLifts(cyl.cycleDeg);
+    ctx.save();
+    ctx.translate(0, cy);
+    ctx.rotate(dir === -1 ? -Math.PI / 2 : Math.PI / 2);
+    drawMiniValveAndCam(ctx, dir === -1 ? 9 : -9, -headDist, intakeLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD, '#38BDF8');
+    drawMiniValveAndCam(ctx, dir === -1 ? -9 : 9, -headDist, exhaustLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD - Math.PI * 0.5, '#FB7185');
+    ctx.restore();
+
+    drawSparkPlugBody(ctx, dir * headDist, cy, dir === -1 ? Math.PI / 2 : -Math.PI / 2);
+    if (cy === 0) hitCircle(ctx, 'spark_plug', dir * headDist, cy, 11);
+    if (cyl.sparkIntensity > 0.05) {
+      drawSparkArc(ctx, dir * (headDist - 4), cy, -dir, 0, cyl.sparkIntensity);
+    }
+    drawMachinedPiston(ctx, crownX, cy, (boreHalfH - 2) * 2, 26, dir === -1 ? 'left' : 'right');
+    hitCircle(ctx, 'piston', wristX, cy, boreHalfH * 0.8);
+
+    const pinX = dir * kin.crankX;
+    const pinY = cy + kin.crankY * 0.22;
+    drawIBeamRod(ctx, wristX, cy, pinX, pinY, 7, 7, 5);
+    hitCircle(ctx, 'connecting_rod', (wristX + pinX) * 0.5, (cy + pinY) * 0.5, 13);
+
+    ctx.fillStyle = '#F59E0B';
+    ctx.beginPath();
+    ctx.arc(pinX, pinY, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (state.showLabels) {
+      drawCalloutTag(ctx, dir * (headDist + 62), cy, `#${cyl.cylinderNumber} ${cyl.phase.toUpperCase()}`, pColor.stroke);
+    }
+  });
+
+  if (state.showLabels) {
+    drawCalloutTag(ctx, 0, 162, 'FLAT-SIX · FIRING 1-6-2-4-3-5', '#FBBF24');
+  }
+  ctx.restore();
+}
+
+/* ============================================================================
+ * 16 & 17. V10 & V12
+ * ========================================================================== */
+function drawVMultiCylinderEngine(
+  ctx: CanvasRenderingContext2D,
+  state: RenderContextState,
+  cylCount: 10 | 12
+): void {
+  const norm = normalizeAngle(state.angleDeg, 720);
+  const allCyls = cylCount === 10 ? getV10CylinderStates(norm) : getV12CylinderStates(norm);
+  const halfV = cylCount === 10 ? 45 : 30;
+  const r = 28;
+  const L = 90;
+  const boreHalfW = 32;
+  const headDist = L + r + 24;
+  const crankCenterY = 66;
+
+  ctx.save();
+  ctx.translate(-32, -16);
+
+  drawOilSump(ctx, -52, crankCenterY + 32, 104, 30, norm);
+  ctx.beginPath();
+  ctx.arc(0, crankCenterY, 58, 0, Math.PI * 2);
+  ctx.fillStyle = '#090E17';
+  ctx.fill();
+  ctx.strokeStyle = '#5B6B82';
+  ctx.lineWidth = 10;
+  ctx.stroke();
+
+  const frontPair = [allCyls[0], allCyls[1]];
+  const wristPts: { x: number; y: number }[] = [];
+
+  frontPair.forEach((cyl, idx) => {
+    const bankDeg = idx === 0 ? -halfV : halfV;
+    const bankRad = bankDeg * DEG_TO_RAD;
+    const dir = idx === 0 ? -1 : 1;
+    const kin = getSliderCrankKinematics(cyl.cycleDeg, r, L);
+    const pColor = PHASE_COLORS[cyl.phase];
+
+    ctx.save();
+    ctx.translate(0, crankCenterY);
+    ctx.rotate(bankRad);
+
+    // Outer exhaust header + flow arrow
+    ctx.save();
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 18;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(dir * (boreHalfW + 10), -headDist + 16);
+    ctx.quadraticCurveTo(dir * (boreHalfW + 46), -headDist + 24, dir * (boreHalfW + 64), -headDist + 68);
+    ctx.stroke();
+    ctx.strokeStyle = '#191117';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(dir * (boreHalfW + 10), -headDist + 16);
+    ctx.quadraticCurveTo(dir * (boreHalfW + 46), -headDist + 24, dir * (boreHalfW + 64), -headDist + 68);
+    ctx.stroke();
+    ctx.restore();
+
+    const bankHasExhaust = allCyls.some((c) => c.bank === cyl.bank && c.phase === 'exhaust');
+    drawFlowArrow(ctx, dir * (boreHalfW + 12), -headDist + 18, dir * (boreHalfW + 48), -headDist + 28, dir * (boreHalfW + 72), -headDist + 82, 'exhaust', bankHasExhaust ? 0.96 : 0.4, 6);
+    hitRect(ctx, 'exhaust_port', dir === -1 ? -boreHalfW - 46 : boreHalfW + 8, -headDist + 6, 38, 36);
+
+    drawMachinedWall(ctx, -boreHalfW - 14, -headDist, 14, headDist - 48, 2, 'aluminum');
+    drawMachinedWall(ctx, boreHalfW, -headDist, 14, headDist - 48, 2, 'aluminum');
+    drawMachinedWall(ctx, -boreHalfW - 16, -headDist - 20, (boreHalfW + 16) * 2, 20, [5, 5, 0, 0], 'head');
+
+    ctx.fillStyle = '#090E17';
+    ctx.fillRect(-boreHalfW, -headDist, boreHalfW * 2, headDist - 46);
+
+    const wristY = -kin.pistonDistance;
+    const crownY = wristY - 16;
+    ctx.fillStyle = pColor.fill;
+    ctx.fillRect(-boreHalfW, -headDist, boreHalfW * 2, Math.max(4, crownY + headDist));
+
+    const { intakeLift, exhaustLift } = getFourStrokeValveLifts(cyl.cycleDeg);
+    drawMiniValveAndCam(ctx, -15, -headDist, intakeLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD, '#38BDF8');
+    drawMiniValveAndCam(ctx, 15, -headDist, exhaustLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD - Math.PI * 0.5, '#FB7185');
+    if (idx === 0) hitRect(ctx, 'camshaft', -28, -headDist - 44, 56, 26);
+
+    drawSparkPlugBody(ctx, 0, -headDist, Math.PI);
+    hitCircle(ctx, 'spark_plug', 0, -headDist - 4, 12);
+    if (cyl.sparkIntensity > 0.05) {
+      drawSparkArc(ctx, 0, -headDist + 4, 0, 1, cyl.sparkIntensity);
+    }
+    drawMachinedPiston(ctx, 0, crownY, (boreHalfW - 2) * 2, 34, 'up');
+    hitCircle(ctx, 'piston', 0, wristY, boreHalfW * 0.85);
+    ctx.restore();
+
+    wristPts.push({
+      x: kin.pistonDistance * Math.sin(bankRad),
+      y: crankCenterY - kin.pistonDistance * Math.cos(bankRad),
+    });
+  });
+
+  // Central valley intake plenum
+  const anyIntake = allCyls.some((c) => c.phase === 'intake');
+  drawMachinedWall(ctx, -32, -104, 64, 26, 6, 'head');
+  drawFlowArrow(ctx, 0, -142, 0, -108, -22, -62, 'intake', anyIntake ? 0.94 : 0.42, 5.5);
+  drawFlowArrow(ctx, 0, -142, 0, -108, 22, -62, 'intake', anyIntake ? 0.94 : 0.42, 5.5);
+  hitRect(ctx, 'intake_port', -34, -110, 68, 36);
+
+  const crankPinX = r * Math.sin(norm * DEG_TO_RAD);
+  const crankPinY = crankCenterY - r * Math.cos(norm * DEG_TO_RAD);
+  wristPts.forEach((w, idx) => {
+    drawIBeamRod(ctx, w.x, w.y, crankPinX, crankPinY, 8, 9, 6.5);
+    if (idx === 0) hitCircle(ctx, 'connecting_rod', (w.x + crankPinX) * 0.5, (w.y + crankPinY) * 0.5, 16);
+  });
+
+  drawRotatingCue(ctx, 0, crankCenterY, 42, norm * DEG_TO_RAD - 0.8, 1.35, 'rgba(245, 158, 11, 0.8)');
+  ctx.fillStyle = '#F59E0B';
+  ctx.beginPath();
+  ctx.arc(crankPinX, crankPinY, 7, 0, Math.PI * 2);
+  ctx.fill();
+  hitCircle(ctx, 'crankshaft', 0, crankCenterY, 36);
+
+  // Live firing strip across all 10 or 12 cylinders
+  const cellW = cylCount === 12 ? 25 : 29;
+  const gap = 4;
+  const totalW = cylCount * cellW + (cylCount - 1) * gap;
+  const startX = -totalW / 2;
+  const stripY = 152;
+  allCyls.forEach((c, idx) => {
+    const bx = startX + idx * (cellW + gap);
+    const pc = PHASE_COLORS[c.phase];
+    ctx.fillStyle = pc.fill;
+    ctx.strokeStyle = pc.stroke;
+    ctx.lineWidth = c.phase === 'power' ? 1.8 : 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, stripY, cellW, 24, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#F1F5F9';
+    ctx.font = '600 9px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`#${c.cylinderNumber}`, bx + cellW / 2, stripY + 12);
+  });
+
+  if (state.showLabels) {
+    drawCalloutTag(ctx, 0, -162, cylCount === 10 ? '90° V10 · FIRING EVERY 72°' : '60° V12 · FIRING EVERY 60°', '#FBBF24');
+  }
+  ctx.restore();
+}
+
+/* ============================================================================
+ * 18 & 19. W12 & W16 STAGGERED VR-BANK CUTAWAY
+ * ========================================================================== */
+function drawWCylinderEngine(
+  ctx: CanvasRenderingContext2D,
+  state: RenderContextState,
+  cylCount: 12 | 16
+): void {
+  const norm = normalizeAngle(state.angleDeg, 720);
+  const allCyls = getWMultiCylinderStates(norm, cylCount);
+  const r = 24;
+  const L = 82;
+  const boreHalfW = 24;
+  const headDist = L + r + 20;
+  const crankCenterY = 74;
+
+  ctx.save();
+  ctx.translate(-34, -14);
+
+  drawOilSump(ctx, -48, crankCenterY + 30, 96, 28, norm);
+  ctx.beginPath();
+  ctx.arc(0, crankCenterY, 54, 0, Math.PI * 2);
+  ctx.fillStyle = '#090E17';
+  ctx.fill();
+  ctx.strokeStyle = '#5B6B82';
+  ctx.lineWidth = 9;
+  ctx.stroke();
+
+  const bankDegs = [-44, -26, 26, 44];
+  const pinX = r * Math.sin(norm * DEG_TO_RAD);
+  const pinY = crankCenterY - r * Math.cos(norm * DEG_TO_RAD);
+
+  bankDegs.forEach((deg, idx) => {
+    const cyl = allCyls[idx];
+    const rad = deg * DEG_TO_RAD;
+    const kin = getSliderCrankKinematics(cyl.cycleDeg, r, L);
+    const pColor = PHASE_COLORS[cyl.phase];
+
+    ctx.save();
+    ctx.translate(0, crankCenterY);
+    ctx.rotate(rad);
+
+    drawMachinedWall(ctx, -boreHalfW - 10, -headDist, 10, headDist - 42, 2, 'aluminum');
+    drawMachinedWall(ctx, boreHalfW, -headDist, 10, headDist - 42, 2, 'aluminum');
+    drawMachinedWall(ctx, -boreHalfW - 12, -headDist - 16, (boreHalfW + 12) * 2, 16, [4, 4, 0, 0], 'head');
+
+    ctx.fillStyle = '#090E17';
+    ctx.fillRect(-boreHalfW, -headDist, boreHalfW * 2, headDist - 40);
+
+    const wristY = -kin.pistonDistance;
+    const crownY = wristY - 14;
+    ctx.fillStyle = pColor.fill;
+    ctx.fillRect(-boreHalfW, -headDist, boreHalfW * 2, Math.max(4, crownY + headDist));
+
+    const { intakeLift, exhaustLift } = getFourStrokeValveLifts(cyl.cycleDeg);
+    drawMiniValveAndCam(ctx, -11, -headDist, intakeLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD, '#38BDF8');
+    drawMiniValveAndCam(ctx, 11, -headDist, exhaustLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD - Math.PI * 0.5, '#FB7185');
+    if (idx === 0) hitRect(ctx, 'camshaft', -22, -headDist - 42, 44, 24);
+
+    drawSparkPlugBody(ctx, 0, -headDist, Math.PI);
+    if (idx === 0) hitCircle(ctx, 'spark_plug', 0, -headDist - 4, 11);
+    if (cyl.sparkIntensity > 0.05) {
+      drawSparkArc(ctx, 0, -headDist + 4, 0, 1, cyl.sparkIntensity);
+    }
+    drawMachinedPiston(ctx, 0, crownY, (boreHalfW - 2) * 2, 28, 'up');
+    hitCircle(ctx, 'piston', 0, wristY, boreHalfW * 0.85);
+    ctx.restore();
+
+    const wx = kin.pistonDistance * Math.sin(rad);
+    const wy = crankCenterY - kin.pistonDistance * Math.cos(rad);
+    drawIBeamRod(ctx, wx, wy, pinX, pinY, 6, 7, 5);
+    if (idx === 0) hitCircle(ctx, 'connecting_rod', (wx + pinX) * 0.5, (wy + pinY) * 0.5, 14);
+  });
+
+  // Central intake + outer exhaust directional arrows
+  const anyIntake = allCyls.some((c) => c.phase === 'intake');
+  const anyExhaust = allCyls.some((c) => c.phase === 'exhaust');
+  drawFlowArrow(ctx, 0, -142, 0, -112, 0, -68, 'intake', anyIntake ? 0.94 : 0.4, 5.5);
+  drawFlowArrow(ctx, -124, -46, -158, -56, -190, -34, 'exhaust', anyExhaust ? 0.92 : 0.36, 5.5);
+  drawFlowArrow(ctx, 124, -46, 158, -56, 190, -34, 'exhaust', anyExhaust ? 0.92 : 0.36, 5.5);
+  hitRect(ctx, 'intake_port', -24, -122, 48, 38);
+  hitRect(ctx, 'exhaust_port', 124, -68, 56, 40);
+
+  drawRotatingCue(ctx, 0, crankCenterY, 38, norm * DEG_TO_RAD - 0.8, 1.35, 'rgba(245, 158, 11, 0.8)');
+  ctx.fillStyle = '#F59E0B';
+  ctx.beginPath();
+  ctx.arc(pinX, pinY, 6.5, 0, Math.PI * 2);
+  ctx.fill();
+  hitCircle(ctx, 'crankshaft', 0, crankCenterY, 34);
+
+  // Live firing strip
+  const cellW = cylCount === 16 ? 22 : 26;
+  const gap = 3;
+  const totalW = cylCount * cellW + (cylCount - 1) * gap;
+  const startX = -totalW / 2;
+  const stripY = 154;
+  allCyls.forEach((c, idx) => {
+    const bx = startX + idx * (cellW + gap);
+    const pc = PHASE_COLORS[c.phase];
+    ctx.fillStyle = pc.fill;
+    ctx.strokeStyle = pc.stroke;
+    ctx.lineWidth = c.phase === 'power' ? 1.8 : 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, stripY, cellW, 22, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#F1F5F9';
+    ctx.font = '600 8.5px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${c.cylinderNumber}`, bx + cellW / 2, stripY + 11);
+  });
+
+  if (state.showLabels) {
+    drawCalloutTag(ctx, 0, -158, cylCount === 12 ? 'W12 · TWIN STAGGERED VR6' : 'W16 · TWIN STAGGERED VR8', '#FBBF24');
+  }
+  ctx.restore();
+}
+
+/* ============================================================================
+ * 20. TWIN-CRANK H-4 ENGINE
+ * ========================================================================== */
+function drawHBlockEngine(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
+  const norm = normalizeAngle(state.angleDeg, 720);
+  const cyls = getHBlockCylinderStates(norm);
+  const r = 24;
+  const L = 74;
+  const boreHalfH = 24;
+  const headDist = L + r + 22;
+  const bankY = [-66, 66];
+
+  ctx.save();
+  ctx.translate(-22, -6);
+
+  // Shared vertical housing + central coupling gears
+  drawMachinedWall(ctx, -46, -124, 92, 248, 8, 'head');
+  ctx.fillStyle = '#090E17';
+  ctx.fillRect(-36, -116, 72, 232);
+
+  drawPrecisionGear(ctx, 0, -66, 22, 16, 18, norm * DEG_TO_RAD, '#475569', '#CBD5E1');
+  drawPrecisionGear(ctx, 0, 0, 26, 18, 22, -norm * DEG_TO_RAD, '#64748B', '#F59E0B');
+  drawPrecisionGear(ctx, 0, 66, 22, 16, 18, norm * DEG_TO_RAD, '#475569', '#CBD5E1');
+  drawRotatingCue(ctx, 0, -66, 26, norm * DEG_TO_RAD - 0.6, 1.2, 'rgba(56, 189, 248, 0.8)');
+  drawRotatingCue(ctx, 0, 0, 30, -norm * DEG_TO_RAD + 0.6, 1.2, 'rgba(245, 158, 11, 0.85)', true);
+  drawRotatingCue(ctx, 0, 66, 26, norm * DEG_TO_RAD - 0.6, 1.2, 'rgba(56, 189, 248, 0.8)');
+  hitRect(ctx, 'crank_gears', -30, -90, 60, 180);
+
+  const layout: { cyl: MultiCylinderState; dir: -1 | 1; cy: number }[] = [
+    { cyl: cyls[1], dir: -1, cy: bankY[0] },
+    { cyl: cyls[0], dir: 1, cy: bankY[0] },
+    { cyl: cyls[3], dir: -1, cy: bankY[1] },
+    { cyl: cyls[2], dir: 1, cy: bankY[1] },
+  ];
+
+  layout.forEach(({ cyl, dir, cy }) => {
+    const kin = getSliderCrankKinematics(cyl.cycleDeg, r, L);
+    const pColor = PHASE_COLORS[cyl.phase];
+    const xStart = dir === -1 ? -headDist : 40;
+    const wallLen = headDist - 40;
+
+    drawMachinedWall(ctx, xStart, cy - boreHalfH - 12, wallLen, 12, 2, 'aluminum');
+    drawMachinedWall(ctx, xStart, cy + boreHalfH, wallLen, 12, 2, 'aluminum');
+    const headX = dir === -1 ? -headDist - 18 : headDist;
+    drawMachinedWall(ctx, headX, cy - boreHalfH - 12, 18, (boreHalfH + 12) * 2, 3, 'head');
+
+    drawFlowArrow(ctx, headX + dir * 48, cy - 16, headX + dir * 24, cy - 12, headX + dir * 6, cy - 8, 'intake', cyl.phase === 'intake' ? 0.95 : 0.3, 4.8);
+    drawFlowArrow(ctx, headX + dir * 4, cy + 8, headX + dir * 24, cy + 12, headX + dir * 50, cy + 18, 'exhaust', cyl.phase === 'exhaust' ? 0.95 : 0.3, 4.8);
+    if (cy < 0 && dir === -1) hitRect(ctx, 'intake_port', headX - 44, cy - 22, 44, 22);
+    if (cy > 0 && dir === 1) hitRect(ctx, 'exhaust_port', headX, cy + 2, 44, 22);
+
+    ctx.fillStyle = '#090E17';
+    ctx.fillRect(xStart, cy - boreHalfH, wallLen, boreHalfH * 2);
+
+    const wristX = dir * kin.pistonDistance;
+    const crownX = wristX + dir * 13;
+    ctx.fillStyle = pColor.fill;
+    if (dir === -1) {
+      ctx.fillRect(-headDist, cy - boreHalfH, Math.max(3, crownX + headDist), boreHalfH * 2);
+    } else {
+      ctx.fillRect(crownX, cy - boreHalfH, Math.max(3, headDist - crownX), boreHalfH * 2);
+    }
+
+    const { intakeLift, exhaustLift } = getFourStrokeValveLifts(cyl.cycleDeg);
+    ctx.save();
+    ctx.translate(0, cy);
+    ctx.rotate(dir === -1 ? -Math.PI / 2 : Math.PI / 2);
+    drawMiniValveAndCam(ctx, dir === -1 ? 10 : -10, -headDist, intakeLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD, '#38BDF8');
+    drawMiniValveAndCam(ctx, dir === -1 ? -10 : 10, -headDist, exhaustLift, cyl.cycleDeg * 0.5 * DEG_TO_RAD - Math.PI * 0.5, '#FB7185');
+    ctx.restore();
+
+    drawSparkPlugBody(ctx, dir * headDist, cy, dir === -1 ? Math.PI / 2 : -Math.PI / 2);
+    if (cy < 0 && dir === 1) hitCircle(ctx, 'spark_plug', dir * headDist, cy, 12);
+    if (cyl.sparkIntensity > 0.05) {
+      drawSparkArc(ctx, dir * (headDist - 4), cy, -dir, 0, cyl.sparkIntensity);
+    }
+    drawMachinedPiston(ctx, crownX, cy, (boreHalfH - 2) * 2, 28, dir === -1 ? 'left' : 'right');
+    hitCircle(ctx, 'piston', wristX, cy, boreHalfH * 0.8);
+
+    const pinX = dir * kin.crankX;
+    const pinY = cy + kin.crankY;
+    drawIBeamRod(ctx, wristX, cy, pinX, pinY, 7, 8, 5);
+    if (cy < 0 && dir === -1) hitCircle(ctx, 'connecting_rod', (wristX + pinX) * 0.5, (cy + pinY) * 0.5, 14);
+  });
+
+  if (state.showLabels) {
+    drawCalloutTag(ctx, 0, -148, 'TWIN GEARED CRANKS · CENTRAL OUTPUT', '#FBBF24');
+  }
+  ctx.restore();
+}
+
+/* ============================================================================
+ * 21. OPPOSED-PISTON 2-STROKE ENGINE
+ * ========================================================================== */
+function drawOpposedPistonEngine(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
+  const op = getOpposedPistonState(state.angleDeg);
+  const r = 30;
+  const L = 86;
+  const boreHalfH = 34;
+  const crankX = 166;
+
+  const leftKin = getSliderCrankKinematics(op.leftCrankDeg, r, L);
+  const rightKin = getSliderCrankKinematics(op.rightCrankDeg, r, L);
+  const pColor = PHASE_COLORS[op.phase];
+
+  ctx.save();
+  ctx.translate(-14, -12);
+
+  // Intake airbox plenum (left) & Exhaust collector manifold (right)
+  drawMachinedWall(ctx, -112, -boreHalfH - 36, 48, 18, 4, 'head');
+  drawMachinedWall(ctx, 64, boreHalfH + 18, 48, 18, 4, 'head');
+
+  // Long headless cylinder liner
+  drawMachinedWall(ctx, -120, -boreHalfH - 18, 240, 18, 3, 'aluminum');
+  drawMachinedWall(ctx, -120, boreHalfH, 240, 18, 3, 'aluminum');
+
+  // Intake (left) & Exhaust (right) uniflow scavenging ports
+  drawFlowArrow(ctx, -104, -boreHalfH - 52, -96, -boreHalfH - 22, -74, -boreHalfH + 18, 'intake', op.phase === 'intake' ? 0.96 : 0.35, 6.5);
+  drawFlowArrow(ctx, 74, boreHalfH - 18, 96, boreHalfH + 22, 108, boreHalfH + 54, 'exhaust', op.phase === 'exhaust' ? 0.96 : 0.35, 6.5);
+  hitRect(ctx, 'intake_port', -116, -boreHalfH - 42, 54, 42);
+  hitRect(ctx, 'exhaust_port', 62, boreHalfH, 54, 42);
+
+  ctx.fillStyle = '#090E17';
+  ctx.fillRect(-120, -boreHalfH, 240, boreHalfH * 2);
+
+  const leftWristX = -crankX + leftKin.pistonDistance;
+  const leftCrownX = leftWristX + 16;
+  const rightWristX = crankX - rightKin.pistonDistance;
+  const rightCrownX = rightWristX - 16;
+
+  // Combustion dome directly between the two piston crowns
+  ctx.fillStyle = pColor.fill;
+  ctx.fillRect(leftCrownX, -boreHalfH, Math.max(6, rightCrownX - leftCrownX), boreHalfH * 2);
+  hitRect(ctx, 'uniflow_chamber', -28, -boreHalfH, 56, boreHalfH * 2);
+
+  if (state.emitParticles && Math.random() < Math.min(0.85, 0.2 + state.rpm / 6000)) {
+    if (op.phase === 'intake') {
+      state.particles.emit(-86, -boreHalfH + 6, 85, 22, 'intake', 2.3, 0.48);
+    } else if (op.phase === 'power' && op.sparkIntensity > 0.1) {
+      state.particles.emit((Math.random() - 0.5) * 20, (Math.random() - 0.5) * 28, (Math.random() - 0.5) * 55, (Math.random() - 0.5) * 40, 'spark', 2.4, 0.32);
+    } else if (op.phase === 'exhaust') {
+      state.particles.emit(84, boreHalfH - 8, 55, 65, 'exhaust', 2.6, 0.5);
+    }
+  }
+
+  // Central side spark/injector
+  drawSparkPlugBody(ctx, 0, -boreHalfH, Math.PI);
+  hitCircle(ctx, 'spark_plug', 0, -boreHalfH - 4, 13);
+  if (op.sparkIntensity > 0.05) {
+    drawSparkArc(ctx, 0, -boreHalfH + 4, 0, 1, op.sparkIntensity);
+  }
+
+  drawMachinedPiston(ctx, leftCrownX, 0, (boreHalfH - 2) * 2, 34, 'right');
+  drawMachinedPiston(ctx, rightCrownX, 0, (boreHalfH - 2) * 2, 34, 'left');
+  hitCircle(ctx, 'piston', leftWristX, 0, boreHalfH * 0.85);
+  hitCircle(ctx, 'piston', rightWristX, 0, boreHalfH * 0.85);
+
+  // Left & Right Crankshafts with counterweights and rotation cues
+  [
+    { cx: -crankX, kin: leftKin, deg: op.leftCrankDeg, wx: leftWristX, dir: 1 },
+    { cx: crankX, kin: rightKin, deg: op.rightCrankDeg, wx: rightWristX, dir: -1 },
+  ].forEach(({ cx, kin, deg, wx, dir }, idx) => {
+    ctx.beginPath();
+    ctx.arc(cx, 0, 44, 0, Math.PI * 2);
+    ctx.fillStyle = '#090E17';
+    ctx.fill();
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(cx, 0);
+    ctx.rotate(dir * deg * DEG_TO_RAD);
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 34, 0.4, Math.PI - 0.4);
+    ctx.lineTo(-7, -28);
+    ctx.lineTo(7, -28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    drawRotatingCue(ctx, cx, 0, 48, dir * deg * DEG_TO_RAD - 0.6, 1.2, 'rgba(245, 158, 11, 0.8)', dir < 0);
+
+    const pinX = cx + dir * kin.crankX;
+    const pinY = kin.crankY;
+    drawIBeamRod(ctx, wx, 0, pinX, pinY, 9, 10, 7);
+    if (idx === 0) hitCircle(ctx, 'connecting_rod', (wx + pinX) * 0.5, pinY * 0.5, 16);
+
+    ctx.fillStyle = '#F59E0B';
+    ctx.beginPath();
+    ctx.arc(pinX, pinY, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#E2E8F0';
+    ctx.beginPath();
+    ctx.arc(cx, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+    hitCircle(ctx, 'crankshaft', cx, 0, 38);
+  });
+
+  if (state.showLabels) {
+    drawCalloutTag(ctx, -166, 68, 'INTAKE CRANK (0°)', '#38BDF8');
+    drawCalloutTag(ctx, 166, 68, 'EXHAUST CRANK (+12°)', '#FB7185');
+    drawCalloutTag(ctx, 0, -96, 'HEADLESS UNIFLOW CHAMBER', '#FBBF24');
+  }
+  ctx.restore();
+}
+
+/* ============================================================================
+ * 22. BRAYTON GAS TURBINE ENGINE (Multi-Stage Airfoils + Annular Combustor)
+ * ========================================================================== */
+function drawGasTurbineEngine(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
+  const gt = getGasTurbineState(state.angleDeg);
+  const spin = gt.rotorAngleDeg * DEG_TO_RAD;
+  const throttle = state.throttle ?? 0;
+
+  ctx.save();
+  ctx.translate(-16, -14);
+
+  // Outer nacelle cutaway casing with metallic bevel
+  const nacelleGrad = ctx.createLinearGradient(0, -102, 0, 102);
+  nacelleGrad.addColorStop(0, '#334155');
+  nacelleGrad.addColorStop(0.5, '#0B1220');
+  nacelleGrad.addColorStop(1, '#1E293B');
+  ctx.fillStyle = nacelleGrad;
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(-214, -92);
+  ctx.quadraticCurveTo(-130, -100, -40, -68);
+  ctx.lineTo(66, -78);
+  ctx.lineTo(154, -58);
+  ctx.lineTo(214, -36);
+  ctx.lineTo(214, 36);
+  ctx.lineTo(154, 58);
+  ctx.lineTo(66, 78);
+  ctx.lineTo(-40, 68);
+  ctx.quadraticCurveTo(-130, 100, -214, 92);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Inner gas duct core
+  ctx.fillStyle = '#090D16';
+  ctx.beginPath();
+  ctx.moveTo(-206, -80);
+  ctx.quadraticCurveTo(-128, -86, -40, -56);
+  ctx.lineTo(64, -66);
+  ctx.lineTo(148, -48);
+  ctx.lineTo(206, -28);
+  ctx.lineTo(206, 28);
+  ctx.lineTo(148, 48);
+  ctx.lineTo(64, 66);
+  ctx.lineTo(-40, 56);
+  ctx.quadraticCurveTo(-128, 86, -206, 80);
+  ctx.closePath();
+  ctx.fill();
+
+  // Thermodynamic zone glows
+  const drawZoneGlow = (x: number, w: number, h: number, phase: StrokePhase) => {
+    ctx.fillStyle = PHASE_COLORS[phase].fill;
+    ctx.fillRect(x, -h, w, h * 2);
+  };
+  drawZoneGlow(-200, 68, 72, 'intake');
+  drawZoneGlow(-132, 108, 54, 'compression');
+  drawZoneGlow(-24, 114, 58, 'power');
+  drawZoneGlow(90, 110, 42, 'exhaust');
+
+  // Central spinning spool shaft + nose spinner cone
+  ctx.fillStyle = '#475569';
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-228, 0);
+  ctx.quadraticCurveTo(-206, -18, -184, -18);
+  ctx.lineTo(-184, 18);
+  ctx.quadraticCurveTo(-206, 18, -228, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  const shaftGrad = ctx.createLinearGradient(0, -10, 0, 10);
+  shaftGrad.addColorStop(0, '#64748B');
+  shaftGrad.addColorStop(0.5, '#E2E8F0');
+  shaftGrad.addColorStop(1, '#334155');
+  ctx.fillStyle = shaftGrad;
+  ctx.fillRect(-186, -9, 344, 18);
+
+  // Exhaust center plug cone
+  ctx.fillStyle = '#475569';
+  ctx.beginPath();
+  ctx.moveTo(156, -18);
+  ctx.lineTo(222, 0);
+  ctx.lineTo(156, 18);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Alternating Rotor Airfoils + Stationary Stator Guide Vanes
+  const compressorStages = [
+    { x: -176, h: 74, color: '#38BDF8', isFan: true },
+    { x: -136, h: 64, color: '#38BDF8', isFan: false },
+    { x: -102, h: 56, color: '#7DD3FC', isFan: false },
+    { x: -70, h: 48, color: '#FBBF24', isFan: false },
+    { x: -40, h: 42, color: '#FBBF24', isFan: false },
+  ];
+  compressorStages.forEach((st, idx) => {
+    // Rotating airfoil blades
+    ctx.save();
+    for (let b = -3; b <= 3; b++) {
+      const yOff = Math.sin(spin + idx * 0.55 + b * 0.9) * (st.h - 14);
+      ctx.fillStyle = st.color;
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.ellipse(st.x, yOff, st.isFan ? 6 : 4, 9, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Stationary stator guide vane row right after rotor stage
+    if (idx < compressorStages.length - 1) {
+      const sx = st.x + 16;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.lineWidth = 2;
+      for (let sy = -st.h + 10; sy <= st.h - 10; sy += 16) {
+        if (Math.abs(sy) < 12) continue;
+        ctx.beginPath();
+        ctx.moveTo(sx - 3, sy - 2);
+        ctx.lineTo(sx + 3, sy + 2);
+        ctx.stroke();
+      }
+    }
+  });
+  hitRect(ctx, 'inlet_fan', -210, -82, 54, 164);
+  hitRect(ctx, 'compressor', -144, -68, 114, 136);
+
+  // Annular Combustor liner + fuel nozzles + flame plasma
+  const flameIntensity = 0.68 + throttle * 0.32;
+  [-36, 36].forEach((cy) => {
+    // Fuel spray injector nozzle
+    ctx.fillStyle = '#94A3B8';
+    ctx.fillRect(-16, cy - 3, 16, 6);
+    const fg = ctx.createRadialGradient(22, cy, 4, 28, cy, 48);
+    fg.addColorStop(0, `rgba(255, 251, 214, ${0.9 * flameIntensity})`);
+    fg.addColorStop(0.4, `rgba(249, 115, 22, ${0.72 * flameIntensity})`);
+    fg.addColorStop(1, 'rgba(249, 115, 22, 0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.ellipse(26, cy, 46, 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  hitRect(ctx, 'combustor', -24, -62, 108, 124);
+
+  // Multi-stage power turbine wheels
+  const turbineStages = [
+    { x: 96, h: 52, color: '#F97316' },
+    { x: 126, h: 56, color: '#FB7185' },
+    { x: 152, h: 52, color: '#FB7185' },
+  ];
+  turbineStages.forEach((st, idx) => {
+    for (let b = -3; b <= 3; b++) {
+      const yOff = Math.sin(spin + idx * 0.7 + b * 0.9) * (st.h - 14);
+      ctx.fillStyle = st.color;
+      ctx.beginPath();
+      ctx.ellipse(st.x, yOff, 4.5, 9, -0.25, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  hitRect(ctx, 'turbine', 88, -62, 118, 124);
+
+  // Continuous airflow & jet exhaust particles
+  if (state.emitParticles && Math.random() < Math.min(0.95, 0.35 + throttle * 0.6)) {
+    state.particles.emit(-222, (Math.random() - 0.5) * 90, 180 + throttle * 90, 0, 'intake', 2.2, 0.45);
+    state.particles.emit(12, Math.random() < 0.5 ? -36 : 36, 140 + throttle * 80, (Math.random() - 0.5) * 18, 'spark', 2.4, 0.34);
+    state.particles.emit(168, (Math.random() - 0.5) * 34, 210 + throttle * 110, (Math.random() - 0.5) * 18, 'exhaust', 2.7, 0.42);
+  }
+
+  drawFlowArrow(ctx, -252, -26, -216, -20, -184, -14, 'intake', 0.95, 7);
+  drawFlowArrow(ctx, -252, 26, -216, 20, -184, 14, 'intake', 0.95, 7);
+  drawFlowArrow(ctx, 174, 0, 216, 0, 256, 0, 'exhaust', 0.98, 8.5);
+
+  if (state.showLabels) {
+    drawCalloutTag(ctx, -176, -110, 'INLET FAN', '#38BDF8');
+    drawCalloutTag(ctx, -84, -90, 'AXIAL COMPRESSOR', '#FBBF24');
+    drawCalloutTag(ctx, 26, -98, 'COMBUSTOR', '#F97316');
+    drawCalloutTag(ctx, 134, -84, 'TURBINE & NOZZLE', '#FB7185');
   }
   ctx.restore();
 }
