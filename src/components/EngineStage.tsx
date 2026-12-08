@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import {
+  Box,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -13,6 +14,8 @@ import {
   Tag,
   X,
 } from 'lucide-react';
+
+const LazyEngine3DViewport = React.lazy(() => import('./Engine3DViewport'));
 import {
   ENGINE_TECHNOLOGIES,
   EngineId,
@@ -150,7 +153,9 @@ export const EngineStage: React.FC<EngineStageProps> = ({
   const hitRegionsRef = useRef<CanvasHitRegion[]>([]);
   const [hoveredComponentId, setHoveredComponentId] = useState<string | null>(null);
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
   const speedMenuRef = useRef<HTMLDivElement | null>(null);
+  const needsRedrawRef = useRef(false);
 
   useEffect(() => {
     if (!speedMenuOpen) return;
@@ -200,6 +205,7 @@ export const EngineStage: React.FC<EngineStageProps> = ({
     presentationStepIdx,
     presentationSpeed,
     isDiesel: presentationBundle.isDiesel,
+    viewMode: '2d' as '2d' | '3d',
   });
 
   const onSyncHudRef = useRef(onSyncHud);
@@ -243,6 +249,13 @@ export const EngineStage: React.FC<EngineStageProps> = ({
   useEffect(() => {
     simRef.current.hoveredComponentId = hoveredComponentId;
   }, [hoveredComponentId]);
+
+  useEffect(() => {
+    simRef.current.viewMode = viewMode;
+    if (viewMode === '2d') {
+      needsRedrawRef.current = true;
+    }
+  }, [viewMode]);
 
   useEffect(() => {
     simRef.current.presentationActive = presentationActive;
@@ -299,19 +312,29 @@ export const EngineStage: React.FC<EngineStageProps> = ({
     let needsRedraw = true;
     let lastRenderKey = '';
 
+    let resizeRafId = 0;
     const resize = () => {
       if (!container || !canvas) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = container.clientWidth;
-      height = container.clientHeight;
-      canvas.width = Math.max(1, Math.floor(width * dpr));
-      canvas.height = Math.max(1, Math.floor(height * dpr));
+      const nextWidth = container.clientWidth;
+      const nextHeight = container.clientHeight;
+      const targetW = Math.max(1, Math.floor(nextWidth * dpr));
+      const targetH = Math.max(1, Math.floor(nextHeight * dpr));
+      width = nextWidth;
+      height = nextHeight;
+      if (canvas.width !== targetW) canvas.width = targetW;
+      if (canvas.height !== targetH) canvas.height = targetH;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       needsRedraw = true;
     };
     resize();
 
-    const ro = new ResizeObserver(resize);
+    const scheduleResize = () => {
+      cancelAnimationFrame(resizeRafId);
+      resizeRafId = requestAnimationFrame(resize);
+    };
+
+    const ro = new ResizeObserver(scheduleResize);
     ro.observe(container);
 
     let rafId = 0;
@@ -342,7 +365,9 @@ export const EngineStage: React.FC<EngineStageProps> = ({
             s.presentationSpeed
           );
           s.angleDeg = normalizeAngle(s.angleDeg + degPerSec * dt, s.cycleDegrees);
-          particlesRef.current.step(dt * 0.9 * s.presentationSpeed);
+          if (s.viewMode === '2d') {
+            particlesRef.current.step(dt * 0.9 * s.presentationSpeed);
+          }
 
           const detectedIdx = getStepAtAngle(
             s.presentationSteps,
@@ -356,39 +381,44 @@ export const EngineStage: React.FC<EngineStageProps> = ({
         } else {
           const degPerSec = (s.rpm / 60) * 360 * s.speedScale;
           s.angleDeg = normalizeAngle(s.angleDeg + degPerSec * dt, s.cycleDegrees);
-          particlesRef.current.step(dt * Math.max(0.35, s.speedScale * 18));
+          if (s.viewMode === '2d') {
+            particlesRef.current.step(dt * Math.max(0.35, s.speedScale * 18));
+          }
         }
       }
 
-      const activePresStep = s.presentationActive
-        ? s.presentationSteps[s.presentationStepIdx] ?? s.presentationSteps[0]
-        : null;
+      if (s.viewMode === '2d') {
+        const activePresStep = s.presentationActive
+          ? s.presentationSteps[s.presentationStepIdx] ?? s.presentationSteps[0]
+          : null;
 
-      const renderKey = `${s.engineId}|${s.techId}|${s.angleDeg.toFixed(2)}|${Math.round(s.rpm)}|${s.throttle.toFixed(2)}|${s.showLabels}|${width}x${height}|${s.isPlaying}|${s.selectedComponentId ?? ''}|${s.hoveredComponentId ?? ''}|${s.presentationActive ? `p${s.presentationStepIdx}` : 'n'}`;
-      if (s.isPlaying || needsRedraw || rpmChanged || renderKey !== lastRenderKey) {
-        renderEngineCanvas(ctx, width, height, {
-          engineId: s.engineId,
-          techId: s.techId,
-          angleDeg: s.angleDeg,
-          rpm: s.rpm,
-          throttle: s.throttle,
-          showLabels: s.presentationActive ? false : s.showLabels,
-          particles: particlesRef.current,
-          emitParticles: s.isPlaying,
-          hitRegions: hitRegionsRef.current,
-          selectedComponentId: s.selectedComponentId,
-          hoveredComponentId: s.hoveredComponentId,
-          presentation: activePresStep
-            ? {
-                step: activePresStep,
-                progress: getStepProgress(activePresStep, s.angleDeg, s.cycleDegrees),
-                techId: s.techId,
-                isDiesel: s.isDiesel,
-              }
-            : null,
-        });
-        lastRenderKey = renderKey;
-        needsRedraw = false;
+        const renderKey = `${s.engineId}|${s.techId}|${s.angleDeg.toFixed(2)}|${Math.round(s.rpm)}|${s.throttle.toFixed(2)}|${s.showLabels}|${width}x${height}|${s.isPlaying}|${s.selectedComponentId ?? ''}|${s.hoveredComponentId ?? ''}|${s.presentationActive ? `p${s.presentationStepIdx}` : 'n'}`;
+        if (s.isPlaying || needsRedraw || needsRedrawRef.current || rpmChanged || renderKey !== lastRenderKey) {
+          renderEngineCanvas(ctx, width, height, {
+            engineId: s.engineId,
+            techId: s.techId,
+            angleDeg: s.angleDeg,
+            rpm: s.rpm,
+            throttle: s.throttle,
+            showLabels: s.presentationActive ? false : s.showLabels,
+            particles: particlesRef.current,
+            emitParticles: s.isPlaying,
+            hitRegions: hitRegionsRef.current,
+            selectedComponentId: s.selectedComponentId,
+            hoveredComponentId: s.hoveredComponentId,
+            presentation: activePresStep
+              ? {
+                  step: activePresStep,
+                  progress: getStepProgress(activePresStep, s.angleDeg, s.cycleDegrees),
+                  techId: s.techId,
+                  isDiesel: s.isDiesel,
+                }
+              : null,
+          });
+          lastRenderKey = renderKey;
+          needsRedraw = false;
+          needsRedrawRef.current = false;
+        }
       }
 
       audioSynth.update(s.engineId, s.rpm, s.throttle, s.isPlaying, dt, s.techId);
@@ -405,6 +435,7 @@ export const EngineStage: React.FC<EngineStageProps> = ({
     rafId = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(rafId);
+      cancelAnimationFrame(resizeRafId);
       ro.disconnect();
     };
   }, [audioSynth]);
@@ -449,6 +480,7 @@ export const EngineStage: React.FC<EngineStageProps> = ({
       data-tech={techId}
       data-phase={liveSummary.phase}
       data-speed={speedPreset.id}
+      data-view={viewMode}
       data-playing={isPlaying ? 'true' : 'false'}
       data-presentation={presentationActive ? 'true' : 'false'}
       data-rpm={Math.round(rpm)}
@@ -544,6 +576,41 @@ export const EngineStage: React.FC<EngineStageProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            <div
+              data-testid="engine-view-toggle"
+              role="group"
+              aria-label="Stage view mode"
+              className="inline-flex items-center p-0.5 rounded-lg bg-slate-900 border border-slate-700/80"
+            >
+              <button
+                type="button"
+                data-testid="engine-view-2d"
+                aria-pressed={viewMode === '2d'}
+                onClick={() => setViewMode('2d')}
+                className={`px-2 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                  viewMode === '2d'
+                    ? 'bg-slate-700 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                2D
+              </button>
+              <button
+                type="button"
+                data-testid="engine-view-3d"
+                aria-pressed={viewMode === '3d'}
+                onClick={() => setViewMode('3d')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                  viewMode === '3d'
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/50'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Box className="w-3 h-3" aria-hidden="true" />
+                <span>3D Preview</span>
+              </button>
             </div>
 
             <button
@@ -654,8 +721,43 @@ export const EngineStage: React.FC<EngineStageProps> = ({
             </div>
           </div>
 
-          {/* Right: Run Presentation, Part Labels & Reset */}
+          {/* Right: 2D / 3D Preview Toggle, Run Presentation, Part Labels & Reset */}
           <div className="flex flex-wrap items-center gap-2">
+            <div
+              data-testid="engine-view-toggle"
+              role="group"
+              aria-label="Stage view mode"
+              className="inline-flex items-center p-0.5 rounded-lg bg-slate-900 border border-slate-700/80"
+            >
+              <button
+                type="button"
+                data-testid="engine-view-2d"
+                aria-pressed={viewMode === '2d'}
+                onClick={() => setViewMode('2d')}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                  viewMode === '2d'
+                    ? 'bg-slate-700 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                2D
+              </button>
+              <button
+                type="button"
+                data-testid="engine-view-3d"
+                aria-pressed={viewMode === '3d'}
+                onClick={() => setViewMode('3d')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                  viewMode === '3d'
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/50'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Box className="w-3 h-3" aria-hidden="true" />
+                <span>3D Preview</span>
+              </button>
+            </div>
+
             <button
               type="button"
               data-testid="run-presentation-btn"
@@ -666,19 +768,21 @@ export const EngineStage: React.FC<EngineStageProps> = ({
               <span>Run Presentation</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onToggleLabels}
-              aria-pressed={showLabels}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                showLabels
-                  ? 'bg-amber-500/15 text-amber-200 border-amber-500/40'
-                  : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:text-white'
-              }`}
-            >
-              <Tag className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Part Labels</span>
-            </button>
+            {viewMode === '2d' && (
+              <button
+                type="button"
+                onClick={onToggleLabels}
+                aria-pressed={showLabels}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                  showLabels
+                    ? 'bg-amber-500/15 text-amber-200 border-amber-500/40'
+                    : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:text-white'
+                }`}
+              >
+                <Tag className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Part Labels</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -719,7 +823,7 @@ export const EngineStage: React.FC<EngineStageProps> = ({
         )}
       </div>
 
-      {/* Interactive Cutaway Canvas Area — Clear Open Stage */}
+      {/* Interactive Cutaway Canvas / Optional 3D Preview Area — Clear Open Stage */}
       <div ref={containerRef} className="relative flex-1 w-full min-h-[380px] lg:min-h-[480px]">
         <canvas
           ref={canvasRef}
@@ -727,8 +831,24 @@ export const EngineStage: React.FC<EngineStageProps> = ({
           onPointerMove={handleCanvasPointerMove}
           onPointerLeave={handleCanvasPointerLeave}
           onClick={handleCanvasClick}
-          className={`block w-full h-full ${hoveredComponentId ? 'cursor-pointer' : 'cursor-default'}`}
+          className={`${
+            viewMode === '3d' ? 'hidden' : 'block'
+          } absolute inset-0 w-full h-full ${hoveredComponentId ? 'cursor-pointer' : 'cursor-default'}`}
         />
+
+        {viewMode === '3d' && (
+          <div className="absolute inset-0">
+            <Suspense
+              fallback={
+                <div className="w-full h-full flex items-center justify-center bg-[#0B101A] text-xs font-mono text-slate-400">
+                  Loading 3D Preview...
+                </div>
+              }
+            >
+              <LazyEngine3DViewport engineId={engineId} techId={techId} liveRef={simRef} />
+            </Suspense>
+          </div>
+        )}
       </div>
 
       {/* Presentation Documentary Narrative Deck */}
