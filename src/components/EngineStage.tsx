@@ -693,25 +693,27 @@ export const EngineStage: React.FC<EngineStageProps> = ({
         </div>
       )}
 
-      {/* Slim Stage Caption Strip (off the canvas so nothing overlaps the engine) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-800/60 bg-[#0B101A]/95">
+      {/* Slim Stage Caption Strip (fixed height so fast phase transitions never cause layout bounce) */}
+      <div className="flex items-center justify-between gap-3 h-12 px-4 border-b border-slate-800/60 bg-[#0B101A]/95 overflow-hidden">
         {presentationActive && currentPresStep ? (
           <>
-            <p className="text-xs font-mono font-semibold tracking-wide text-amber-200">
+            <p className="text-xs font-mono font-semibold tracking-wide text-amber-200 leading-snug line-clamp-2 min-w-0 flex-1">
               STEP {currentPresStep.stepNumber} OF {presentationBundle.steps.length} ·{' '}
               {currentPresStep.title.toUpperCase()}
             </p>
-            <p className="text-[11px] font-mono text-sky-300">
+            <p className="text-[11px] font-mono text-sky-300 shrink-0 whitespace-nowrap">
               {presentationBundle.fuelLabel}
             </p>
           </>
         ) : (
           <>
-            <p className="text-xs font-mono font-semibold tracking-wide text-amber-200">
+            <p className="text-xs font-mono font-semibold tracking-wide text-amber-200 leading-snug line-clamp-2 min-w-0 flex-1">
               {liveSummary.headline}
             </p>
             {techBadge && (
-              <p className="text-[11px] font-mono text-sky-300">{techBadge}</p>
+              <p className="text-[11px] font-mono text-sky-300 shrink-0 whitespace-nowrap truncate max-w-[46%] sm:max-w-none">
+                {techBadge}
+              </p>
             )}
           </>
         )}

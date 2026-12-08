@@ -314,16 +314,19 @@ export const EngineGuidePanel: React.FC<EngineGuidePanelProps> = ({
 
           {/* Live Cycle State + Angle Scrubber */}
           <div className="flex flex-col gap-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className={`text-sm font-semibold ${PHASE_ACCENT[liveSummary.phase]}`}>
+            <div className="flex items-baseline justify-between gap-2 min-h-[1.5rem]">
+              <span
+                title={`Active Stage: ${liveSummary.label}`}
+                className={`text-sm font-semibold truncate min-w-0 flex-1 ${PHASE_ACCENT[liveSummary.phase]}`}
+              >
                 Active Stage: {liveSummary.label}
               </span>
-              <span className="text-xs font-mono text-slate-400 tabular-nums">
+              <span className="text-xs font-mono text-slate-400 tabular-nums shrink-0 whitespace-nowrap">
                 {normalizedAngle}° / {spec.cycleDegrees}° · {Math.round(rpm)} RPM
               </span>
             </div>
 
-            <p className="text-[13px] text-slate-200 leading-relaxed min-h-[3.5rem]">
+            <p className="text-[13px] text-slate-200 leading-relaxed h-[5.5rem] line-clamp-4 overflow-hidden">
               {liveSummary.explanation}
             </p>
 

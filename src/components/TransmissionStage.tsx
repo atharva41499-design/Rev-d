@@ -388,9 +388,9 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
         </div>
       </div>
 
-      {/* Slim Caption Strip above the cutaway canvas */}
-      <div className="px-4 py-2 border-b border-slate-800/60 bg-[#0B101A]/95">
-        <p className="text-xs font-mono font-semibold tracking-wide text-amber-200">
+      {/* Slim Caption Strip above the cutaway canvas (fixed height prevents layout shift) */}
+      <div className="flex items-center h-11 px-4 border-b border-slate-800/60 bg-[#0B101A]/95 overflow-hidden">
+        <p className="text-xs font-mono font-semibold tracking-wide text-amber-200 leading-snug line-clamp-2 min-w-0">
           {headline}
         </p>
       </div>
