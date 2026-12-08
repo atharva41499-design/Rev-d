@@ -28,13 +28,26 @@ import {
 import { TransmissionAudioSynth } from './transmissions/audio';
 import { TransmissionLab } from './components/TransmissionLab';
 import { WelcomeScreen } from './components/WelcomeScreen';
+import { DrivetrainId } from './drivetrain/catalog';
+import {
+  createInitialDrivetrainState,
+  DrivetrainSimState,
+  stepDrivetrain,
+} from './drivetrain/kinematics';
+import { DrivetrainAudioSynth } from './drivetrain/audio';
+import { DrivetrainLab } from './components/DrivetrainLab';
 
-type LabTab = 'engine' | 'transmission';
+type LabTab = 'engine' | 'transmission' | 'drivetrain';
 type AppView = 'welcome' | LabTab;
 
 export default function App() {
   const [activeView, setActiveView] = useState<AppView>('welcome');
-  const activeTab: LabTab = activeView === 'transmission' ? 'transmission' : 'engine';
+  const activeTab: LabTab =
+    activeView === 'transmission'
+      ? 'transmission'
+      : activeView === 'drivetrain'
+        ? 'drivetrain'
+        : 'engine';
 
   // Engine Lab preserved state
   const [engineId, setEngineId] = useState<EngineId>('wankel');
@@ -75,6 +88,20 @@ export default function App() {
   const [txShowLabels, setTxShowLabels] = useState<boolean>(true);
   const [txSelectedPart, setTxSelectedPart] = useState<string | null>(null);
 
+  // Drivetrain Lab preserved state
+  const [dtId, setDtId] = useState<DrivetrainId>('rwd');
+  const [dtStateMap, setDtStateMap] = useState<Record<DrivetrainId, DrivetrainSimState>>(() => ({
+    fwd: createInitialDrivetrainState('fwd'),
+    rwd: createInitialDrivetrainState('rwd'),
+    awd: createInitialDrivetrainState('awd'),
+    part_time_4wd: createInitialDrivetrainState('part_time_4wd'),
+    ev_dual_awd: createInitialDrivetrainState('ev_dual_awd'),
+  }));
+  const [dtPlaying, setDtPlaying] = useState<boolean>(true);
+  const [dtSpeedPreset, setDtSpeedPreset] = useState<SpeedPreset>(SPEED_PRESETS[1]);
+  const [dtShowLabels, setDtShowLabels] = useState<boolean>(true);
+  const [dtSelectedPart, setDtSelectedPart] = useState<string | null>(null);
+
   // Unified Audio Toggle synced across tabs (only active tab plays sound)
   const [audioEnabled, setAudioEnabled] = useState<boolean>(false);
 
@@ -86,11 +113,16 @@ export default function App() {
   if (!txAudioRef.current) {
     txAudioRef.current = new TransmissionAudioSynth();
   }
+  const dtAudioRef = useRef<DrivetrainAudioSynth | null>(null);
+  if (!dtAudioRef.current) {
+    dtAudioRef.current = new DrivetrainAudioSynth();
+  }
 
   useEffect(() => {
     return () => {
       engineAudioRef.current?.disable();
       txAudioRef.current?.disable();
+      dtAudioRef.current?.disable();
     };
   }, []);
 
@@ -99,14 +131,21 @@ export default function App() {
     if (!audioEnabled || activeView === 'welcome') {
       engineAudioRef.current?.disable();
       txAudioRef.current?.disable();
+      dtAudioRef.current?.disable();
       return;
     }
     if (activeView === 'engine') {
       txAudioRef.current?.disable();
+      dtAudioRef.current?.disable();
       engineAudioRef.current?.enable();
+    } else if (activeView === 'transmission') {
+      engineAudioRef.current?.disable();
+      dtAudioRef.current?.disable();
+      txAudioRef.current?.enable();
     } else {
       engineAudioRef.current?.disable();
-      txAudioRef.current?.enable();
+      txAudioRef.current?.disable();
+      dtAudioRef.current?.enable();
     }
   }, [activeView, audioEnabled]);
 
@@ -253,6 +292,47 @@ export default function App() {
     setAudioEnabled((prev) => !prev);
   }, []);
 
+  // Drivetrain callbacks
+  const handleSelectDrivetrain = useCallback((id: DrivetrainId) => {
+    setDtId(id);
+    setDtSelectedPart(null);
+  }, []);
+
+  const handleSyncDtState = useCallback((next: DrivetrainSimState) => {
+    setDtStateMap((prev) => ({ ...prev, [next.id]: next }));
+  }, []);
+
+  const handleUpdateDtControl = useCallback(
+    (patch: Partial<DrivetrainSimState>) => {
+      setDtStateMap((prev) => ({
+        ...prev,
+        [dtId]: { ...prev[dtId], ...patch },
+      }));
+    },
+    [dtId]
+  );
+
+  const handleStepDt = useCallback(
+    (dir: 1 | -1) => {
+      setDtPlaying(false);
+      setDtStateMap((prev) => {
+        const current = prev[dtId];
+        const stepped = stepDrivetrain(current, dir * 0.04, dtSpeedPreset.scale);
+        return { ...prev, [dtId]: stepped };
+      });
+    },
+    [dtId, dtSpeedPreset.scale]
+  );
+
+  const handleResetDt = useCallback(() => {
+    setDtPlaying(true);
+    setDtSpeedPreset(SPEED_PRESETS[1]);
+    setDtStateMap((prev) => ({
+      ...prev,
+      [dtId]: createInitialDrivetrainState(dtId),
+    }));
+  }, [dtId]);
+
   const liveSummary = useMemo(
     () => getEngineLiveSummary(engineId, angleDeg),
     [engineId, angleDeg]
@@ -278,7 +358,7 @@ export default function App() {
             REV&apos;D.
           </button>
 
-          {/* Zone 2: Two Main Lab Tabs */}
+          {/* Zone 2: Main Lab Navigation */}
           <nav
             role="tablist"
             aria-label="Engineering labs"
@@ -312,6 +392,20 @@ export default function App() {
             >
               Transmission Lab
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'drivetrain'}
+              data-testid="tab-drivetrain-lab"
+              onClick={() => setActiveView('drivetrain')}
+              className={`px-3.5 py-1.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                activeTab === 'drivetrain'
+                  ? 'text-amber-300 border-amber-400'
+                  : 'text-slate-400 border-transparent hover:text-slate-100 hover:border-slate-700'
+              }`}
+            >
+              Drivetrain Lab
+            </button>
           </nav>
 
           {/* Zone 3: Single Primary Header Action */}
@@ -335,9 +429,11 @@ export default function App() {
               <span>
                 {audioEnabled
                   ? 'Audio On'
-                  : activeTab === 'engine'
-                    ? 'Engine Audio'
-                    : 'Gearbox Audio'}
+                  : activeTab === 'transmission'
+                    ? 'Gearbox Audio'
+                    : activeTab === 'drivetrain'
+                      ? 'Drivetrain Audio'
+                      : 'Engine Audio'}
               </span>
             </button>
           </div>
@@ -407,7 +503,7 @@ export default function App() {
               </div>
             </div>
           </div>
-        ) : (
+        ) : activeTab === 'transmission' ? (
           <TransmissionLab
             selectedId={txId}
             simState={txStateMap[txId]}
@@ -425,6 +521,25 @@ export default function App() {
             onUpdateControl={handleUpdateTxControl}
             selectedComponentId={txSelectedPart}
             onSelectComponent={setTxSelectedPart}
+          />
+        ) : (
+          <DrivetrainLab
+            selectedId={dtId}
+            simState={dtStateMap[dtId]}
+            isPlaying={dtPlaying}
+            speedPreset={dtSpeedPreset}
+            showLabels={dtShowLabels}
+            audioSynth={dtAudioRef.current}
+            onSelectDrivetrain={handleSelectDrivetrain}
+            onSyncState={handleSyncDtState}
+            onTogglePlay={() => setDtPlaying((p) => !p)}
+            onStepForward={handleStepDt}
+            onReset={handleResetDt}
+            onSelectSpeed={setDtSpeedPreset}
+            onToggleLabels={() => setDtShowLabels((v) => !v)}
+            onUpdateControl={handleUpdateDtControl}
+            selectedComponentId={dtSelectedPart}
+            onSelectComponent={setDtSelectedPart}
           />
         )}
       </main>
