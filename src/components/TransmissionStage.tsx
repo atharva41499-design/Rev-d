@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw, SkipBack, SkipForward, Tag, Zap } from 'lucide-react';
+import { Check, ChevronDown, Pause, Play, RotateCcw, SkipBack, SkipForward, Tag, Zap } from 'lucide-react';
 import { SPEED_PRESETS, SpeedPreset } from './EngineStage';
 import { TransmissionId, TransmissionSpec } from '../transmissions/catalog';
 import {
@@ -54,6 +54,26 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const hitRegionsRef = useRef<CanvasHitRegion[]>([]);
   const [hoveredComponentId, setHoveredComponentId] = useState<string | null>(null);
+  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
+  const speedMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!speedMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (speedMenuRef.current && !speedMenuRef.current.contains(e.target as Node)) {
+        setSpeedMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSpeedMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [speedMenuOpen]);
 
   const simRef = useRef<TransmissionSimState>(simState);
   const flagsRef = useRef({
@@ -288,24 +308,56 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-900 border border-slate-800">
-            {SPEED_PRESETS.map((preset) => {
-              const active = preset.id === speedPreset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => onSelectSpeed(preset)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-mono transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                    active
-                      ? 'bg-sky-500/20 text-sky-200 border border-sky-400/50'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
+          <div ref={speedMenuRef} className="relative">
+            <button
+              type="button"
+              data-testid="tx-speed-dropdown"
+              aria-haspopup="listbox"
+              aria-expanded={speedMenuOpen}
+              onClick={() => setSpeedMenuOpen((o) => !o)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700/80 hover:border-slate-600 text-slate-200 text-xs font-mono transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+            >
+              <span className="text-slate-400">Speed:</span>
+              <span className="text-sky-200 font-medium">{speedPreset.label}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                  speedMenuOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {speedMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="Simulation speed"
+                className="absolute left-0 top-full mt-1.5 w-44 rounded-xl border border-slate-700 bg-[#0D131F] p-1.5 shadow-xl z-30 flex flex-col gap-0.5"
+              >
+                {SPEED_PRESETS.map((preset) => {
+                  const active = preset.id === speedPreset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onClick={() => {
+                        onSelectSpeed(preset);
+                        setSpeedMenuOpen(false);
+                      }}
+                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-mono transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                        active
+                          ? 'bg-sky-500/20 text-sky-200 font-semibold'
+                          : 'text-slate-300 hover:bg-slate-800/80 hover:text-slate-50'
+                      }`}
+                    >
+                      <span>{preset.label}</span>
+                      {active && <Check className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -336,8 +388,15 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
         </div>
       </div>
 
+      {/* Slim Caption Strip above the cutaway canvas */}
+      <div className="px-4 py-2 border-b border-slate-800/60 bg-[#0B101A]/95">
+        <p className="text-xs font-mono font-semibold tracking-wide text-amber-200">
+          {headline}
+        </p>
+      </div>
+
       {/* Cutaway Canvas Area */}
-      <div ref={containerRef} className="relative flex-1 w-full min-h-[340px] md:min-h-[420px]">
+      <div ref={containerRef} className="relative flex-1 w-full min-h-[360px] md:min-h-[440px]">
         <canvas
           ref={canvasRef}
           data-testid="transmission-canvas"
@@ -346,15 +405,6 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
           onClick={handleCanvasClick}
           className={`block w-full h-full ${hoveredComponentId ? 'cursor-pointer' : 'cursor-default'}`}
         />
-
-        {/* Floating Stage Headline Banner */}
-        <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-10 w-[min(94%,540px)] flex justify-center">
-          <div className="px-4 py-1.5 rounded-lg bg-[#0D131F]/90 border border-amber-400/50 text-center shadow-lg">
-            <p className="text-xs sm:text-sm font-mono font-semibold tracking-wide text-amber-200">
-              {headline}
-            </p>
-          </div>
-        </div>
       </div>
 
       {/* Bottom Interactive Transmission Control Deck */}

@@ -1174,7 +1174,7 @@ function drawPresentationStageOverlay(
       }
     }
 
-    let tagY = Math.max(88, Math.min(height - 34, tc.y - 12));
+    let tagY = Math.max(28, Math.min(height - 28, tc.y - 12));
     // De-collide vertically against previously placed tags
     for (let attempt = 0; attempt < 5; attempt++) {
       const collides = placedRects.some(
@@ -1185,8 +1185,8 @@ function drawPresentationStageOverlay(
       );
       if (!collides) break;
       tagY = tagY + tagH + 8;
-      if (tagY > height - 34) {
-        tagY = Math.max(88, tc.y - (attempt + 1) * (tagH + 8));
+      if (tagY > height - 28) {
+        tagY = Math.max(28, tc.y - (attempt + 1) * (tagH + 8));
       }
     }
 
@@ -1214,7 +1214,7 @@ export function renderEngineCanvas(
 
   try {
     ctx.save();
-    const scale = Math.min(width / 640, height / 490);
+    const scale = Math.min(width / 750, height / 575);
     ctx.translate(width / 2, height / 2);
     ctx.scale(scale, scale);
 

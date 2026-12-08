@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Pause,
@@ -147,6 +149,26 @@ export const EngineStage: React.FC<EngineStageProps> = ({
   const particlesRef = useRef<ParticlePool>(new ParticlePool());
   const hitRegionsRef = useRef<CanvasHitRegion[]>([]);
   const [hoveredComponentId, setHoveredComponentId] = useState<string | null>(null);
+  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
+  const speedMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!speedMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (speedMenuRef.current && !speedMenuRef.current.contains(e.target as Node)) {
+        setSpeedMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSpeedMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [speedMenuOpen]);
 
   const techSpec = ENGINE_TECHNOLOGIES.find((t) => t.id === techId) ?? ENGINE_TECHNOLOGIES[0];
   const effectiveMaxRpm = Math.max(
@@ -579,24 +601,56 @@ export const EngineStage: React.FC<EngineStageProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-900 border border-slate-800">
-              {SPEED_PRESETS.map((preset) => {
-                const active = preset.id === speedPreset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => onSelectSpeed(preset)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-mono transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                      active
-                        ? 'bg-sky-500/20 text-sky-200 border border-sky-400/50'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
+            <div ref={speedMenuRef} className="relative">
+              <button
+                type="button"
+                data-testid="engine-speed-dropdown"
+                aria-haspopup="listbox"
+                aria-expanded={speedMenuOpen}
+                onClick={() => setSpeedMenuOpen((o) => !o)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700/80 hover:border-slate-600 text-slate-200 text-xs font-mono transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+              >
+                <span className="text-slate-400">Speed:</span>
+                <span className="text-sky-200 font-medium">{speedPreset.label}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                    speedMenuOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {speedMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Simulation speed"
+                  className="absolute left-0 top-full mt-1.5 w-44 rounded-xl border border-slate-700 bg-[#0D131F] p-1.5 shadow-xl z-30 flex flex-col gap-0.5"
+                >
+                  {SPEED_PRESETS.map((preset) => {
+                    const active = preset.id === speedPreset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        onClick={() => {
+                          onSelectSpeed(preset);
+                          setSpeedMenuOpen(false);
+                        }}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-mono transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                          active
+                            ? 'bg-sky-500/20 text-sky-200 font-semibold'
+                            : 'text-slate-300 hover:bg-slate-800/80 hover:text-slate-50'
+                        }`}
+                      >
+                        <span>{preset.label}</span>
+                        {active && <Check className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
@@ -639,8 +693,32 @@ export const EngineStage: React.FC<EngineStageProps> = ({
         </div>
       )}
 
-      {/* Interactive Cutaway Canvas Area */}
-      <div ref={containerRef} className="relative flex-1 w-full min-h-[360px] md:min-h-[450px]">
+      {/* Slim Stage Caption Strip (off the canvas so nothing overlaps the engine) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-800/60 bg-[#0B101A]/95">
+        {presentationActive && currentPresStep ? (
+          <>
+            <p className="text-xs font-mono font-semibold tracking-wide text-amber-200">
+              STEP {currentPresStep.stepNumber} OF {presentationBundle.steps.length} ·{' '}
+              {currentPresStep.title.toUpperCase()}
+            </p>
+            <p className="text-[11px] font-mono text-sky-300">
+              {presentationBundle.fuelLabel}
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-xs font-mono font-semibold tracking-wide text-amber-200">
+              {liveSummary.headline}
+            </p>
+            {techBadge && (
+              <p className="text-[11px] font-mono text-sky-300">{techBadge}</p>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Interactive Cutaway Canvas Area — Clear Open Stage */}
+      <div ref={containerRef} className="relative flex-1 w-full min-h-[380px] lg:min-h-[480px]">
         <canvas
           ref={canvasRef}
           data-testid="engine-canvas"
@@ -649,67 +727,6 @@ export const EngineStage: React.FC<EngineStageProps> = ({
           onClick={handleCanvasClick}
           className={`block w-full h-full ${hoveredComponentId ? 'cursor-pointer' : 'cursor-default'}`}
         />
-
-        {/* Floating Stage Banner Callout */}
-        <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-10 w-[min(92%,520px)] flex flex-col items-center gap-1">
-          <div className="px-4 py-1.5 rounded-lg bg-[#0D131F]/90 border border-amber-400/50 text-center shadow-lg">
-            {presentationActive && currentPresStep ? (
-              <>
-                <p className="text-xs sm:text-sm font-mono font-semibold tracking-wide text-amber-200">
-                  STEP {currentPresStep.stepNumber} OF {presentationBundle.steps.length} ·{' '}
-                  {currentPresStep.title.toUpperCase()}
-                </p>
-                <p className="text-[11px] font-mono text-sky-300 mt-0.5">
-                  {presentationBundle.fuelLabel}
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="text-xs sm:text-sm font-mono font-semibold tracking-wide text-amber-200">
-                  {liveSummary.headline}
-                </p>
-                {techBadge && (
-                  <p className="text-[11px] font-mono text-sky-300 mt-0.5">{techBadge}</p>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Bottom-Left Thermodynamic Color Legend */}
-        <div className="hidden sm:flex flex-col gap-1.5 absolute bottom-4 left-4 z-10 px-3 py-2.5 rounded-xl bg-[#0D131F]/90 border border-slate-800/90 backdrop-blur-sm">
-          {PHASE_LEGEND.map((item) => {
-            const activePhase =
-              presentationActive && currentPresStep ? currentPresStep.phase : liveSummary.phase;
-            const isActive = activePhase === item.phase;
-            const legendLabel = spec.customPhaseLabels?.[item.phase] ?? item.label;
-            return (
-              <div
-                key={item.phase}
-                className={`flex items-center gap-2 text-xs ${
-                  isActive ? 'text-slate-100 font-semibold' : 'text-slate-400'
-                }`}
-              >
-                <span className={`w-2.5 h-2.5 rounded-sm ${item.dotClass}`} aria-hidden="true" />
-                <span>{legendLabel}</span>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Bottom-Right Interactive RPM Tachometer (hidden in Presentation Mode so stage stays wide) */}
-        {!presentationActive && (
-          <div className="hidden md:block absolute bottom-4 right-4 z-10">
-            <RpmTachometer
-              rpm={rpm}
-              idleRpm={spec.idleRpm}
-              redlineRpm={effectiveRedlineRpm}
-              maxRpm={effectiveMaxRpm}
-              throttle={throttle}
-              onThrottleChange={onThrottleChange}
-            />
-          </div>
-        )}
       </div>
 
       {/* Presentation Documentary Narrative Deck */}
@@ -786,16 +803,16 @@ export const EngineStage: React.FC<EngineStageProps> = ({
           </div>
         </div>
       ) : (
-        /* Mobile Docked Legend + RPM Tachometer */
-        <div className="md:hidden flex flex-col items-center gap-3 px-4 py-3 border-t border-slate-800/80 bg-[#0D131F]/90">
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+        /* Clean Docked Legend + RPM Tachometer Bar (below the canvas so cutaway has clear space) */
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-4 py-3 border-t border-slate-800/80 bg-[#0D131F]/95">
+          <div className="grid grid-cols-2 sm:flex sm:flex-col gap-x-5 gap-y-1.5">
             {PHASE_LEGEND.map((item) => {
               const isActive = liveSummary.phase === item.phase;
               const legendLabel = spec.customPhaseLabels?.[item.phase] ?? item.label;
               return (
                 <div
                   key={item.phase}
-                  className={`flex items-center gap-1.5 text-xs ${
+                  className={`flex items-center gap-2 text-xs ${
                     isActive ? 'text-slate-100 font-semibold' : 'text-slate-400'
                   }`}
                 >
