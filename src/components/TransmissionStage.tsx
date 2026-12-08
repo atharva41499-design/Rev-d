@@ -1,5 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Pause, Play, RotateCcw, SkipBack, SkipForward, Tag, Zap } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  Disc,
+  Flame,
+  Pause,
+  Play,
+  RotateCcw,
+  SkipBack,
+  SkipForward,
+  Tag,
+  Zap,
+} from 'lucide-react';
 import { SPEED_PRESETS, SpeedPreset } from './EngineStage';
 import { TransmissionId, TransmissionSpec } from '../transmissions/catalog';
 import {
@@ -8,7 +20,7 @@ import {
   DctGear,
   getTransmissionHeadline,
   ManualGear,
-  stepTransmissionKinematics,
+  stepTransmissionWithDrivetrain,
   TransmissionSimState,
 } from '../transmissions/kinematics';
 import { renderTransmissionCanvas } from '../transmissions/renderers';
@@ -76,6 +88,7 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
   }, [speedMenuOpen]);
 
   const simRef = useRef<TransmissionSimState>(simState);
+  const lastEmittedRef = useRef<TransmissionSimState | null>(null);
   const flagsRef = useRef({
     isPlaying,
     speedScale: speedPreset.scale,
@@ -86,6 +99,9 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
 
   const onSyncRef = useRef(onSyncState);
   onSyncRef.current = onSyncState;
+
+  const onUpdateControlRef = useRef(onUpdateControl);
+  onUpdateControlRef.current = onUpdateControl;
 
   useEffect(() => {
     flagsRef.current.isPlaying = isPlaying;
@@ -107,49 +123,51 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
     flagsRef.current.hoveredComponentId = hoveredComponentId;
   }, [hoveredComponentId]);
 
-  // Apply external state changes (transmission switch, gear/clutch/ratio changes, manual step, reset)
+  // Spacebar shortcut toggles Throttle ON/OFF cleanly while shifting gears with the mouse
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+      e.preventDefault();
+      const nextOn = !simRef.current.throttleOn;
+      onUpdateControlRef.current({ throttleOn: nextOn, ...(nextOn ? { brakeOn: false } : {}) });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Apply external state changes (transmission switch, gear/clutch/throttle/brake changes, reset, paused step)
+  useEffect(() => {
+    if (simState === lastEmittedRef.current) {
+      return;
+    }
+
+    const isSameTx = simRef.current.id === simState.id;
+    const isReset =
+      isSameTx &&
+      simState.inputAngleRad === 0 &&
+      simState.outputAngleRad === 0 &&
+      simRef.current.inputAngleRad !== 0;
+
+    if (!isSameTx || isReset || !flagsRef.current.isPlaying) {
+      simRef.current = { ...simState };
+      return;
+    }
+
+    // Live control tweak while running: preserve real-time wheel momentum, RPM, and shaft angles
     simRef.current = {
-      ...simState,
-      // Preserve live animated shaft angles when user tweaks controls on the same transmission
-      inputAngleRad:
-        simRef.current.id === simState.id ? simRef.current.inputAngleRad : simState.inputAngleRad,
-      counterAngleRad:
-        simRef.current.id === simState.id ? simRef.current.counterAngleRad : simState.counterAngleRad,
-      outputAngleRad:
-        simRef.current.id === simState.id ? simRef.current.outputAngleRad : simState.outputAngleRad,
-      autoSunAngleRad:
-        simRef.current.id === simState.id ? simRef.current.autoSunAngleRad : simState.autoSunAngleRad,
-      autoCarrierAngleRad:
-        simRef.current.id === simState.id ? simRef.current.autoCarrierAngleRad : simState.autoCarrierAngleRad,
-      autoRingAngleRad:
-        simRef.current.id === simState.id ? simRef.current.autoRingAngleRad : simState.autoRingAngleRad,
-      autoPlanetSpinRad:
-        simRef.current.id === simState.id ? simRef.current.autoPlanetSpinRad : simState.autoPlanetSpinRad,
-      cvtBeltOffset:
-        simRef.current.id === simState.id ? simRef.current.cvtBeltOffset : simState.cvtBeltOffset,
-      evInterAngleRad:
-        simRef.current.id === simState.id ? simRef.current.evInterAngleRad : simState.evInterAngleRad,
-      manualSync12:
-        simRef.current.id === simState.id ? simRef.current.manualSync12 : simState.manualSync12,
-      manualSync34:
-        simRef.current.id === simState.id ? simRef.current.manualSync34 : simState.manualSync34,
-      manualSyncRev:
-        simRef.current.id === simState.id ? simRef.current.manualSyncRev : simState.manualSyncRev,
-      dctClutchA:
-        simRef.current.id === simState.id ? simRef.current.dctClutchA : simState.dctClutchA,
-      dctClutchB:
-        simRef.current.id === simState.id ? simRef.current.dctClutchB : simState.dctClutchB,
-      dctShiftTimer:
-        simRef.current.id === simState.id ? simRef.current.dctShiftTimer : simState.dctShiftTimer,
-      amtPhase:
-        simRef.current.id === simState.id ? simRef.current.amtPhase : simState.amtPhase,
-      amtPhaseTimer:
-        simRef.current.id === simState.id ? simRef.current.amtPhaseTimer : simState.amtPhaseTimer,
-      amtClutchClamp:
-        simRef.current.id === simState.id ? simRef.current.amtClutchClamp : simState.amtClutchClamp,
-      amtSyncPos:
-        simRef.current.id === simState.id ? simRef.current.amtSyncPos : simState.amtSyncPos,
+      ...simRef.current,
+      throttleOn: simState.throttleOn,
+      brakeOn: simState.brakeOn,
+      manualGear: simState.manualGear,
+      manualClutchEngaged: simState.manualClutchEngaged,
+      autoRange: simState.autoRange,
+      dctTargetGear: simState.dctTargetGear,
+      amtTargetGear: simState.amtTargetGear,
+      evRegen: simState.evRegen,
+      cvtAutoRatio: simState.cvtAutoRatio,
+      cvtRatio: simState.cvtAutoRatio ? simRef.current.cvtRatio : simState.cvtRatio,
     };
   }, [simState]);
 
@@ -190,11 +208,11 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
 
       const flags = flagsRef.current;
       if (flags.isPlaying) {
-        simRef.current = stepTransmissionKinematics(simRef.current, dt, flags.speedScale);
+        simRef.current = stepTransmissionWithDrivetrain(simRef.current, dt, flags.speedScale);
       }
 
       const s = simRef.current;
-      const key = `${s.id}|${s.inputAngleRad.toFixed(2)}|${s.outputAngleRad.toFixed(2)}|${s.cvtRatio.toFixed(2)}|${s.manualGear}|${s.manualClutchEngaged}|${s.autoRange}|${s.autoGear}|${s.dctGear}|${s.dctTargetGear}|${s.amtGear}|${s.amtPhase}|${s.evRegen}|${flags.showLabels}|${width}x${height}|${flags.selectedComponentId ?? ''}|${flags.hoveredComponentId ?? ''}`;
+      const key = `${s.id}|${s.inputAngleRad.toFixed(2)}|${s.outputAngleRad.toFixed(2)}|${s.cvtRatio.toFixed(2)}|${s.manualGear}|${s.manualClutchEngaged}|${s.autoRange}|${s.autoGear}|${s.dctGear}|${s.dctTargetGear}|${s.amtGear}|${s.amtPhase}|${s.evRegen}|${s.throttleOn}|${flags.showLabels}|${width}x${height}|${flags.selectedComponentId ?? ''}|${flags.hoveredComponentId ?? ''}`;
       if (flags.isPlaying || needsRedraw || key !== lastKey) {
         renderTransmissionCanvas(ctx, width, height, s, flags.showLabels, {
           hitRegions: hitRegionsRef.current,
@@ -209,7 +227,9 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
 
       if (now - lastHudSync > 90) {
         lastHudSync = now;
-        onSyncRef.current({ ...s });
+        const snapshot = { ...s };
+        lastEmittedRef.current = snapshot;
+        onSyncRef.current(snapshot);
       }
 
       rafId = requestAnimationFrame(frame);
@@ -418,41 +438,101 @@ export const TransmissionStage: React.FC<TransmissionStageProps> = ({
           {/* Live Telemetry Readout */}
           <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
             <div>
-              <span className="text-slate-400 mr-1.5">INPUT</span>
-              <span className="text-sky-300 font-semibold">{Math.round(simState.inputRpm)} RPM</span>
+              <span className="text-slate-400 mr-1.5">{simState.id === 'ev_drive' ? 'MOTOR' : 'ENGINE'}</span>
+              <span
+                className={`font-semibold ${
+                  simState.revLimiterCut > 0 ? 'text-rose-400' : 'text-sky-300'
+                }`}
+              >
+                {Math.round(simState.inputRpm)} RPM
+              </span>
             </div>
             <div>
               <span className="text-slate-400 mr-1.5">RATIO</span>
               <span className="text-amber-300 font-semibold">{ratioDisplay}</span>
             </div>
             <div>
-              <span className="text-slate-400 mr-1.5">OUTPUT</span>
+              <span className="text-slate-400 mr-1.5">WHEEL</span>
               <span className="text-slate-100 font-semibold">{Math.round(simState.outputRpm)} RPM</span>
             </div>
           </div>
         </div>
 
-        {/* Input / Motor RPM Slider */}
-        <div className="flex items-center gap-3">
-          <label
-            htmlFor="tx-input-rpm"
-            className="text-xs font-medium text-slate-300 whitespace-nowrap shrink-0"
+        {/* Interactive Throttle ON/OFF, Brake & Live Tachometer Gauge */}
+        <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-slate-800/70">
+          <button
+            type="button"
+            data-testid="tx-throttle-btn"
+            aria-pressed={simState.throttleOn}
+            onClick={() =>
+              onUpdateControl({
+                throttleOn: !simState.throttleOn,
+                ...(!simState.throttleOn ? { brakeOn: false } : {}),
+              })
+            }
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              simState.throttleOn
+                ? 'bg-amber-500 text-slate-950 border-amber-400 hover:bg-amber-400 shadow-sm shadow-amber-500/25'
+                : 'bg-slate-800 text-slate-100 border-slate-700 hover:bg-slate-700'
+            }`}
           >
-            {simState.id === 'ev_drive' ? 'Motor Speed' : 'Input Shaft Speed'}
-          </label>
-          <input
-            id="tx-input-rpm"
-            type="range"
-            min={spec.minInputRpm}
-            max={spec.maxInputRpm}
-            step={50}
-            value={Math.round(simState.inputRpm)}
-            onChange={(e) => onUpdateControl({ inputRpm: Number(e.target.value) })}
-            className="engine-slider flex-1"
-          />
-          <span className="text-xs font-mono text-slate-300 tabular-nums w-20 text-right">
-            {Math.round(simState.inputRpm)} RPM
-          </span>
+            <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{simState.throttleOn ? 'Throttle: ON' : 'Throttle: OFF'}</span>
+            <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono rounded bg-black/20 border border-current/20 opacity-75">
+              Space
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            data-testid="tx-brake-btn"
+            aria-pressed={simState.brakeOn}
+            onClick={() =>
+              onUpdateControl({
+                brakeOn: !simState.brakeOn,
+                ...(!simState.brakeOn ? { throttleOn: false } : {}),
+              })
+            }
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              simState.brakeOn
+                ? 'bg-rose-500/25 text-rose-200 border-rose-400/70 hover:bg-rose-500/35'
+                : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800 hover:text-white'
+            }`}
+          >
+            <Disc className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{simState.brakeOn ? 'Braking' : 'Brake'}</span>
+          </button>
+
+          {/* Compact Live Tachometer / Motor RPM Bar */}
+          <div className="flex-1 min-w-[180px] flex items-center gap-2.5">
+            <div
+              className="relative flex-1 h-3 rounded-md bg-slate-900 border border-slate-800 overflow-hidden"
+              aria-label="Live input RPM gauge"
+            >
+              <div
+                className="absolute right-0 top-0 bottom-0 w-[10%] bg-rose-500/20 border-l border-rose-500/40"
+                aria-hidden="true"
+              />
+              <div
+                className={`h-full transition-[width] duration-75 ${
+                  simState.inputRpm >= spec.maxInputRpm * 0.88
+                    ? 'bg-rose-500'
+                    : simState.throttleOn
+                      ? 'bg-amber-400'
+                      : 'bg-sky-400'
+                }`}
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.max(2, (simState.inputRpm / spec.maxInputRpm) * 100)
+                  )}%`,
+                }}
+              />
+            </div>
+            <span className="text-[11px] font-mono text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+              {Math.round(simState.inputRpm)} / {spec.maxInputRpm}
+            </span>
+          </div>
         </div>
       </div>
     </section>
@@ -577,24 +657,41 @@ function renderGearControls(
 
   if (id === 'cvt') {
     return (
-      <div className="flex items-center gap-3 min-w-[260px]">
-        <label htmlFor="cvt-ratio-slider" className="text-xs font-medium text-sky-300 whitespace-nowrap">
-          Target Pulley Ratio
-        </label>
-        <input
-          id="cvt-ratio-slider"
-          type="range"
-          min={0.48}
-          max={2.6}
-          step={0.02}
-          value={s.cvtRatio}
-          onChange={(e) => onUpdateControl({ cvtRatio: Number(e.target.value) })}
-          data-testid="cvt-ratio-slider"
-          className="engine-slider w-40 sm:w-52"
-        />
-        <span className="text-xs font-mono text-amber-300 tabular-nums">
-          {s.cvtRatio.toFixed(2)}:1
-        </span>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={() => onUpdateControl({ cvtAutoRatio: !s.cvtAutoRatio })}
+          aria-pressed={s.cvtAutoRatio}
+          data-testid="cvt-auto-ratio-btn"
+          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+            s.cvtAutoRatio
+              ? 'bg-sky-500/20 text-sky-200 border-sky-400/60'
+              : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'
+          }`}
+        >
+          {s.cvtAutoRatio ? 'Auto Variator: ON' : 'Manual Ratio'}
+        </button>
+        <div className="flex items-center gap-2.5">
+          <label htmlFor="cvt-ratio-slider" className="text-xs font-medium text-sky-300 whitespace-nowrap">
+            Pulley Ratio
+          </label>
+          <input
+            id="cvt-ratio-slider"
+            type="range"
+            min={0.48}
+            max={2.6}
+            step={0.02}
+            value={s.cvtRatio}
+            onChange={(e) =>
+              onUpdateControl({ cvtRatio: Number(e.target.value), cvtAutoRatio: false })
+            }
+            data-testid="cvt-ratio-slider"
+            className="engine-slider w-36 sm:w-44"
+          />
+          <span className="text-xs font-mono text-amber-300 tabular-nums w-12">
+            {s.cvtRatio.toFixed(2)}:1
+          </span>
+        </div>
       </div>
     );
   }

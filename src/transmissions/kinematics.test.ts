@@ -8,6 +8,7 @@ import {
   PLANETARY_RING_TEETH,
   PLANETARY_SUN_TEETH,
   stepTransmissionKinematics,
+  stepTransmissionWithDrivetrain,
 } from './kinematics';
 import { EV_FINAL_RATIO, MANUAL_RATIOS } from './catalog';
 
@@ -114,4 +115,64 @@ test('EV single-speed drive delivers 9.0:1 reduction and supports regen mode', (
   st = stepTransmissionKinematics(st, 0.02, 1 / 30);
   assert.equal(st.effectiveRatio, EV_FINAL_RATIO);
   assert.equal(st.outputRpm, 1000);
+});
+
+test('Throttle ON accelerates wheel momentum and upshifting drops engine RPM proportionally', () => {
+  let st = createInitialTransmissionState('manual');
+  st.throttleOn = true;
+
+  // Accelerate in 1st gear
+  for (let i = 0; i < 90; i++) {
+    st = stepTransmissionWithDrivetrain(st, 0.02, 1 / 30);
+  }
+  const rpmInFirst = st.inputRpm;
+  const wheelInFirst = st.wheelRpm;
+  assert.ok(rpmInFirst > 4500, `Expected 1st gear pull > 4500 RPM, got ${rpmInFirst}`);
+  assert.ok(wheelInFirst > 1200, `Expected wheel momentum > 1200 RPM, got ${wheelInFirst}`);
+
+  // Shift 1 -> 2 (preserve wheel momentum, drop engine RPM)
+  st.manualGear = '2';
+  for (let i = 0; i < 10; i++) {
+    st = stepTransmissionWithDrivetrain(st, 0.02, 1 / 30);
+  }
+  assert.ok(
+    st.inputRpm < rpmInFirst * 0.72,
+    `Expected upshift to drop engine RPM from ${rpmInFirst}, got ${st.inputRpm}`
+  );
+  assert.ok(st.wheelRpm >= wheelInFirst * 0.98, 'Wheel momentum must carry across upshift');
+
+  // Disengage clutch + Throttle OFF -> engine drops toward idle while wheels coast gently
+  const wheelBeforeClutch = st.wheelRpm;
+  st.throttleOn = false;
+  st.manualClutchEngaged = false;
+  for (let i = 0; i < 40; i++) {
+    st = stepTransmissionWithDrivetrain(st, 0.02, 1 / 30);
+  }
+  assert.ok(st.inputRpm < 1600, `Engine should fall toward idle on coast/clutch, got ${st.inputRpm}`);
+  assert.ok(st.outputRpm > wheelBeforeClutch * 0.8, 'Output shaft should coast smoothly on wheel momentum');
+});
+
+test('Automatic shifts upward with road speed under Throttle ON and EV regen brakes harder off-throttle', () => {
+  let autoSt = createInitialTransmissionState('automatic');
+  autoSt.throttleOn = true;
+  for (let i = 0; i < 200; i++) {
+    autoSt = stepTransmissionWithDrivetrain(autoSt, 0.02, 1 / 30);
+  }
+  assert.ok(autoSt.autoGear >= 2, `Expected automatic to upshift in Drive, stayed in ${autoSt.autoGear}`);
+  assert.ok(autoSt.wheelRpm > 1400);
+
+  let evCoast = createInitialTransmissionState('ev_drive');
+  evCoast.wheelRpm = 1200;
+  evCoast.inputRpm = 1200 * EV_FINAL_RATIO;
+  evCoast.evRegen = false;
+
+  let evRegen = { ...evCoast, evRegen: true };
+  for (let i = 0; i < 30; i++) {
+    evCoast = stepTransmissionWithDrivetrain(evCoast, 0.02, 1 / 30);
+    evRegen = stepTransmissionWithDrivetrain(evRegen, 0.02, 1 / 30);
+  }
+  assert.ok(
+    evRegen.wheelRpm < evCoast.wheelRpm - 300,
+    `Expected EV regen (${evRegen.wheelRpm}) to decelerate faster than coast (${evCoast.wheelRpm})`
+  );
 });

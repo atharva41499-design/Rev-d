@@ -64,6 +64,7 @@ export interface TransmissionSimState {
 
   // CVT
   cvtRatio: number;
+  cvtAutoRatio: boolean;
   cvtPrimaryRadius: number;
   cvtSecondaryRadius: number;
   cvtBeltOffset: number;
@@ -79,6 +80,13 @@ export interface TransmissionSimState {
   // EV Single-Speed
   evRegen: boolean;
   evInterAngleRad: number;
+
+  // Interactive Throttle & Vehicle Momentum Dynamics
+  throttleOn: boolean;
+  throttleLevel: number;
+  brakeOn: boolean;
+  wheelRpm: number;
+  revLimiterCut: number;
 }
 
 export function computeCvtPulleyRadii(ratio: number): {
@@ -185,7 +193,7 @@ export function computePlanetaryAngularSpeeds(
 
 export function createInitialTransmissionState(id: TransmissionId): TransmissionSimState {
   const cvtRadii = computeCvtPulleyRadii(1.65);
-  const baseInput = id === 'ev_drive' ? 5400 : 2200;
+  const baseInput = id === 'ev_drive' ? 1800 : 950;
 
   let effectiveRatio = MANUAL_RATIOS['1'];
   if (id === 'automatic') effectiveRatio = 4.0;
@@ -194,10 +202,12 @@ export function createInitialTransmissionState(id: TransmissionId): Transmission
   else if (id === 'amt') effectiveRatio = AMT_RATIOS['2'];
   else if (id === 'ev_drive') effectiveRatio = EV_FINAL_RATIO;
 
+  const baseOutput = effectiveRatio === 0 ? 0 : baseInput / effectiveRatio;
+
   return {
     id,
     inputRpm: baseInput,
-    outputRpm: effectiveRatio === 0 ? 0 : baseInput / effectiveRatio,
+    outputRpm: baseOutput,
     effectiveRatio,
     inputAngleRad: 0,
     counterAngleRad: 0,
@@ -225,6 +235,7 @@ export function createInitialTransmissionState(id: TransmissionId): Transmission
     dctShiftTimer: 0,
 
     cvtRatio: 1.65,
+    cvtAutoRatio: true,
     cvtPrimaryRadius: cvtRadii.primaryRadius,
     cvtSecondaryRadius: cvtRadii.secondaryRadius,
     cvtBeltOffset: 0,
@@ -238,6 +249,12 @@ export function createInitialTransmissionState(id: TransmissionId): Transmission
 
     evRegen: false,
     evInterAngleRad: 0,
+
+    throttleOn: false,
+    throttleLevel: 0,
+    brakeOn: false,
+    wheelRpm: baseOutput,
+    revLimiterCut: 0,
   };
 }
 
@@ -278,12 +295,17 @@ export function stepTransmissionKinematics(
   }
 
   if (next.id === 'automatic') {
-    let autoGear: 1 | 2 | 3 | 4 = 1;
+    let autoGear: 1 | 2 | 3 | 4 = next.autoGear;
     if (next.autoRange === 'D') {
-      if (next.inputRpm > 4800) autoGear = 4;
-      else if (next.inputRpm > 3400) autoGear = 3;
-      else if (next.inputRpm > 2000) autoGear = 2;
-      else autoGear = 1;
+      // Preserve speed-scheduled gear if managed by drivetrain dynamics, else use inputRpm bands
+      if (next.wheelRpm <= 0 && next.inputRpm > 0) {
+        if (next.inputRpm > 4800) autoGear = 4;
+        else if (next.inputRpm > 3400) autoGear = 3;
+        else if (next.inputRpm > 2000) autoGear = 2;
+        else autoGear = 1;
+      }
+    } else {
+      autoGear = 1;
     }
     next.autoGear = autoGear;
     next.autoConverterLockup = next.autoRange === 'D' && autoGear >= 3 && next.inputRpm >= 2600;
@@ -403,6 +425,269 @@ export function stepTransmissionKinematics(
   next.evInterAngleRad += interOmega * visualFactor;
   next.outputAngleRad += outOmega * visualFactor;
   return next;
+}
+
+const MAX_INPUT_RPM: Record<TransmissionId, number> = {
+  manual: 7500,
+  automatic: 6800,
+  dct: 8500,
+  cvt: 6500,
+  amt: 7200,
+  ev_drive: 16000,
+};
+
+const IDLE_INPUT_RPM: Record<TransmissionId, number> = {
+  manual: 850,
+  automatic: 750,
+  dct: 850,
+  cvt: 950,
+  amt: 850,
+  ev_drive: 0,
+};
+
+function clampNum(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function getTorqueCurveMultiplier(rpm: number, idleRpm: number, maxRpm: number): number {
+  const norm = clampNum((rpm - idleRpm) / Math.max(1, maxRpm - idleRpm), 0, 1);
+  // Broad mid-range torque swell with gentle high-RPM taper
+  return 0.65 + 0.55 * Math.sin(norm * Math.PI * 0.85) - Math.max(0, norm - 0.88) * 2.2;
+}
+
+/**
+ * Integrates realistic Throttle ON/OFF, wheel momentum, clutch decoupling,
+ * upshift RPM drop, downshift rev-match surge, rev-limiter bounce, and braking
+ * for the interactive Transmission Lab experience.
+ */
+export function stepDrivetrainDynamics(
+  state: TransmissionSimState,
+  dt: number,
+  speedScale: number
+): TransmissionSimState {
+  const next: TransmissionSimState = { ...state };
+  const simSpeed = clampNum(speedScale * 30, 0.35, 3.0);
+  const effDt = Math.min(0.05, Math.abs(dt)) * simSpeed;
+  if (effDt <= 0) return next;
+
+  const idleRpm = IDLE_INPUT_RPM[next.id];
+  const maxRpm = MAX_INPUT_RPM[next.id];
+  const limiterThreshold = maxRpm - 180;
+
+  // Smooth pedal response (~130ms open, ~110ms snap-close)
+  const targetThrottle = next.throttleOn && !next.brakeOn ? 1 : 0;
+  const throttleRate = targetThrottle > next.throttleLevel ? 7.5 : 9.2;
+  next.throttleLevel = clampNum(
+    next.throttleLevel + (targetThrottle - next.throttleLevel) * Math.min(1, effDt * throttleRate),
+    0,
+    1
+  );
+
+  // Determine mechanical coupling & ratio for current transmission state
+  let coupled = false;
+  let activeRatio = 0;
+
+  if (next.id === 'manual') {
+    activeRatio = MANUAL_RATIOS[next.manualGear];
+    coupled = next.manualClutchEngaged && activeRatio !== 0;
+  } else if (next.id === 'automatic') {
+    if (next.autoRange === 'D') {
+      // Hysteretic vehicle-speed + throttle shift schedule
+      const w = next.wheelRpm;
+      const upBias = next.throttleLevel * 450;
+      let g = next.autoGear;
+      if (g === 1 && w > 1150 + upBias * 0.8) g = 2;
+      else if (g === 2 && w > 2800 + upBias * 1.3) g = 3;
+      else if (g === 3 && w > 4200 + upBias * 1.4) g = 4;
+      else if (g === 4 && w < 3100) g = 3;
+      else if (g === 3 && w < 1900) g = 2;
+      else if (g === 2 && w < 720) g = 1;
+      next.autoGear = g;
+    }
+    const speeds = computePlanetaryAngularSpeeds(next.inputRpm, next.autoRange, next.autoGear);
+    activeRatio = speeds.effectiveRatio;
+    coupled = next.autoRange === 'D' || next.autoRange === 'R';
+  } else if (next.id === 'dct') {
+    const activeR = DCT_RATIOS[next.dctGear];
+    const targetR = DCT_RATIOS[next.dctTargetGear];
+    const blend = next.dctTargetGear !== next.dctGear ? clampNum(next.dctShiftTimer / 0.35, 0, 1) : 0;
+    activeRatio = activeR + (targetR - activeR) * blend;
+    coupled = true;
+  } else if (next.id === 'cvt') {
+    if (next.cvtAutoRatio) {
+      // Continuously vary ratio to keep engine smoothly in its 4200-5200 RPM sweet spot under throttle
+      const targetEngineRpm =
+        next.throttleLevel > 0.15
+          ? 2400 + next.throttleLevel * 2800
+          : 1150 + Math.min(1800, Math.abs(next.wheelRpm) * 0.35);
+      const desiredRatio =
+        Math.abs(next.wheelRpm) > 350
+          ? clampNum(targetEngineRpm / Math.max(100, Math.abs(next.wheelRpm)), 0.48, 2.6)
+          : 2.6;
+      next.cvtRatio += (desiredRatio - next.cvtRatio) * Math.min(1, effDt * 2.8);
+    }
+    activeRatio = next.cvtRatio;
+    coupled = true;
+  } else if (next.id === 'amt') {
+    activeRatio = AMT_RATIOS[next.amtGear];
+    coupled =
+      activeRatio !== 0 &&
+      next.amtPhase !== 'disengaging' &&
+      next.amtPhase !== 'shifting' &&
+      next.amtClutchClamp >= 0.2;
+  } else {
+    activeRatio = EV_FINAL_RATIO;
+    coupled = true;
+  }
+
+  // Rolling drag & braking on wheel momentum
+  const aeroDrag = next.wheelRpm * 0.055 * effDt;
+  if (next.brakeOn) {
+    const brakeStep = 2600 * effDt;
+    if (Math.abs(next.wheelRpm) <= brakeStep) {
+      next.wheelRpm = 0;
+      next.brakeOn = false;
+    } else {
+      next.wheelRpm -= Math.sign(next.wheelRpm) * brakeStep;
+    }
+  } else {
+    next.wheelRpm -= aeroDrag;
+  }
+
+  // EV Regenerative Braking when coasting off-throttle
+  if (next.id === 'ev_drive' && next.evRegen && next.throttleLevel < 0.08 && !next.brakeOn) {
+    const regenStep = 920 * effDt;
+    if (Math.abs(next.wheelRpm) <= regenStep) {
+      next.wheelRpm = 0;
+    } else {
+      next.wheelRpm -= Math.sign(next.wheelRpm) * regenStep;
+    }
+  }
+
+  // Soft rev-limiter check
+  const atLimiter = next.id !== 'ev_drive' && next.inputRpm >= limiterThreshold && next.throttleLevel > 0.25;
+  next.revLimiterCut = atLimiter ? 1 : 0;
+
+  if (coupled && activeRatio !== 0) {
+    const absRatio = Math.abs(activeRatio);
+    const dirSign = activeRatio < 0 ? -1 : 1;
+
+    // Effective torque drive (reduced automatically during AMT clutch engagement fade or rev limiter)
+    const clampScale = next.id === 'amt' ? next.amtClutchClamp : 1.0;
+    const effectiveThrottle = atLimiter ? 0.02 : next.throttleLevel * clampScale;
+
+    if (next.id === 'ev_drive') {
+      // Smooth instant EV torque up to 16,000 RPM motor limit
+      const evMaxWheel = maxRpm / EV_FINAL_RATIO;
+      if (effectiveThrottle > 0.02) {
+        const taper = clampNum(1 - (Math.abs(next.wheelRpm) / evMaxWheel) * 0.35, 0.2, 1.0);
+        next.wheelRpm = clampNum(
+          next.wheelRpm + effectiveThrottle * 520 * taper * effDt,
+          0,
+          evMaxWheel
+        );
+      }
+      next.inputRpm = Math.abs(next.wheelRpm) * EV_FINAL_RATIO;
+      return next;
+    }
+
+    // Internal combustion engine + gearbox torque multiplication
+    if (effectiveThrottle > 0.02 && !next.brakeOn) {
+      const torqueMult = getTorqueCurveMultiplier(next.inputRpm, idleRpm, maxRpm);
+      const wheelAccel = dirSign * effectiveThrottle * Math.max(0.35, torqueMult) * absRatio * 235;
+      next.wheelRpm += wheelAccel * effDt;
+    } else if (!next.brakeOn) {
+      // Gentle engine braking + coasting
+      const engineBrake = (110 + Math.max(0, next.inputRpm - idleRpm) * 0.08) / Math.max(0.9, absRatio);
+      if (dirSign > 0 && next.wheelRpm > 0) {
+        const minIdleWheel = idleRpm / absRatio;
+        next.wheelRpm = Math.max(minIdleWheel, next.wheelRpm - engineBrake * effDt);
+      } else if (dirSign < 0 && next.wheelRpm < 0) {
+        const maxIdleWheel = -idleRpm / absRatio;
+        next.wheelRpm = Math.min(maxIdleWheel, next.wheelRpm + engineBrake * effDt);
+      } else if (Math.abs(next.wheelRpm) < 120) {
+        // Gentle idle creep into selected direction
+        next.wheelRpm += dirSign * 140 * effDt;
+      } else {
+        // Opposing gear braking (e.g. shifted to Reverse while rolling forward)
+        next.wheelRpm += dirSign * 650 * effDt;
+      }
+    }
+
+    // Prevent wheel speed from overspinning engine beyond maxRpm
+    const maxWheelForGear = (maxRpm - (atLimiter ? 140 : 0)) / absRatio;
+    if (Math.abs(next.wheelRpm) > maxWheelForGear) {
+      next.wheelRpm = Math.sign(next.wheelRpm) * maxWheelForGear;
+    }
+
+    // Coupled engine RPM follows wheel momentum * gear ratio!
+    // Upshifting 1 -> 2 drops targetInputRpm cleanly; downshifting raises it!
+    let targetInputRpm = Math.max(idleRpm, Math.abs(next.wheelRpm) * absRatio);
+
+    // Automatic torque-converter slip lets engine flare slightly higher on throttle launch
+    if (next.id === 'automatic' && !next.autoConverterLockup && next.throttleLevel > 0.1) {
+      targetInputRpm = Math.min(maxRpm - 100, targetInputRpm + 380 * next.throttleLevel);
+    }
+
+    if (atLimiter) {
+      targetInputRpm = maxRpm - 180 + Math.sin(next.inputAngleRad * 0.8) * 75;
+    }
+
+    const syncRate = next.id === 'dct' || next.id === 'cvt' ? 22 : 16;
+    next.inputRpm += (targetInputRpm - next.inputRpm) * Math.min(1, effDt * syncRate);
+  } else {
+    // Disengaged (Manual clutch pressed, Neutral, Park, or AMT mid-shift torque cut)
+    if (next.id === 'automatic' && next.autoRange === 'P') {
+      next.wheelRpm = 0;
+    } else if (!next.brakeOn) {
+      // Pure vehicle coast resistance without engine drag
+      next.wheelRpm -= next.wheelRpm * 0.14 * effDt;
+      if (Math.abs(next.wheelRpm) < 4) next.wheelRpm = 0;
+    }
+
+    // AMT cuts throttle automatically during gear change
+    const allowFreeRev = next.id !== 'amt' && next.throttleLevel > 0.05;
+    if (allowFreeRev) {
+      const cap = next.id === 'automatic' && next.autoRange === 'P' ? 4600 : maxRpm;
+      if (next.inputRpm >= cap - 150) {
+        next.inputRpm = cap - 170 + Math.sin(next.inputAngleRad * 0.9) * 85;
+        next.revLimiterCut = 1;
+      } else {
+        next.inputRpm = Math.min(cap, next.inputRpm + next.throttleLevel * 5600 * effDt);
+      }
+    } else {
+      // Smooth free-fall back toward idle RPM
+      next.inputRpm += (idleRpm - next.inputRpm) * Math.min(1, effDt * 4.8);
+    }
+  }
+
+  next.inputRpm = clampNum(next.inputRpm, idleRpm, maxRpm);
+  return next;
+}
+
+/**
+ * Combined 60fps simulation step for Transmission Lab:
+ * integrates throttle ON/OFF + vehicle wheel momentum, runs shaft kinematics,
+ * and keeps the output shaft coasting smoothly on wheel momentum during clutch/shift pauses.
+ */
+export function stepTransmissionWithDrivetrain(
+  state: TransmissionSimState,
+  dt: number,
+  speedScale: number
+): TransmissionSimState {
+  const dyn = stepDrivetrainDynamics(state, dt, speedScale);
+  const kin = stepTransmissionKinematics(dyn, dt, speedScale);
+
+  // When disengaged (clutch pressed, Neutral, or AMT mid-shift), keep output shaft spinning at physical wheel momentum
+  if (kin.effectiveRatio === 0 && !(kin.id === 'automatic' && kin.autoRange === 'P')) {
+    const absDt = Math.abs(dt);
+    const dir = dt < 0 ? -1 : 1;
+    const visualFactor = absDt * Math.max(0.25, speedScale * 12) * dir;
+    kin.outputRpm = kin.wheelRpm;
+    kin.outputAngleRad = dyn.outputAngleRad + ((kin.outputRpm / 60) * Math.PI * 2) * visualFactor;
+  }
+
+  return kin;
 }
 
 export function getTransmissionHeadline(state: TransmissionSimState): string {

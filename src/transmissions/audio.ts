@@ -90,6 +90,10 @@ export interface ComputedTransmissionAudioParams {
   caseLowDynamicHz: number;
   caseMidDynamicHz: number;
   oilChurnGain: number;
+  engineMix: number;
+  engineFiringHz: number;
+  engineThrottle: number;
+  revLimiterCut: number;
   masterGain: number;
 }
 
@@ -194,10 +198,17 @@ export function computeTransmissionAudioParams(
     prof.oilChurnMix * (0.18 + inputNorm * 0.55 + outputNorm * 0.35) * (0.45 + 0.55 * coupling);
 
   const activityFactor = clamp(inputNorm * 0.68 + outputNorm * 0.32, 0, 1);
+  const engineThrottle = clamp(state.throttleLevel ?? 0, 0, 1);
+  const engineMix = id === 'ev_drive' ? 0 : 0.68;
+  // 4-stroke 4-cyl/sports-6 primary exhaust firing cadence (2 events/rev)
+  const engineFiringHz = Math.max(20, (inputRpm / 60) * 2.0);
+  const revLimiterCut = state.revLimiterCut ?? 0;
+
   const masterGain =
     inputRpm < 10
       ? 0.0001
-      : (0.14 + activityFactor * 0.16) * (0.45 + 0.55 * coupling + converterSlip * 0.25);
+      : (0.16 + activityFactor * 0.16 + engineThrottle * 0.05) *
+        (id === 'ev_drive' ? 0.95 : 0.65 + 0.35 * coupling + converterSlip * 0.2);
 
   return {
     inputNorm,
@@ -215,7 +226,11 @@ export function computeTransmissionAudioParams(
     caseLowDynamicHz,
     caseMidDynamicHz,
     oilChurnGain,
-    masterGain: clamp(masterGain, 0.0001, 0.42),
+    engineMix,
+    engineFiringHz,
+    engineThrottle,
+    revLimiterCut,
+    masterGain: clamp(masterGain, 0.0001, 0.45),
   };
 }
 
@@ -253,6 +268,10 @@ class RevdTransmissionDrivetrainProcessor extends AudioWorkletProcessor {
       { name: 'caseMidHz', defaultValue: 640, minValue: 200, maxValue: 2400, automationRate: 'k-rate' },
       { name: 'oilChurnGain', defaultValue: 0.25, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'toothJitter', defaultValue: 0.06, minValue: 0, maxValue: 0.3, automationRate: 'k-rate' },
+      { name: 'engineMix', defaultValue: 0.65, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+      { name: 'engineFiringHz', defaultValue: 32, minValue: 14, maxValue: 400, automationRate: 'k-rate' },
+      { name: 'engineThrottle', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+      { name: 'revLimiterCut', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'masterGain', defaultValue: 0.2, minValue: 0, maxValue: 0.6, automationRate: 'k-rate' },
     ];
   }
@@ -269,6 +288,17 @@ class RevdTransmissionDrivetrainProcessor extends AudioWorkletProcessor {
     this.toothRateJitter = 1.0;
     this.dcMesh = 0;
     this.dcSec = 0;
+
+    // Paired ICE combustion engine state
+    this.engPhase = 0;
+    this.engPulseAmp = 1.0;
+    this.engStepJitter = 1.0;
+    this.engDc = 0;
+    this.limiterPhase = 0;
+    this.svfEngMuf = [0, 0];
+    this.svfEngThroat = [0, 0];
+    this.svfEngBark = [0, 0];
+    this.svfEngIntake = [0, 0];
 
     // Mechanical transient event envelopes
     this.snickEnv = 0;
@@ -373,6 +403,10 @@ class RevdTransmissionDrivetrainProcessor extends AudioWorkletProcessor {
     const caseMidHz = parameters.caseMidHz[0];
     const oilChurnGain = parameters.oilChurnGain[0];
     const toothJitter = parameters.toothJitter[0];
+    const engineMix = parameters.engineMix[0];
+    const engineFiringHz = parameters.engineFiringHz[0];
+    const engineThrottle = parameters.engineThrottle[0];
+    const revLimiterCut = parameters.revLimiterCut[0];
     const masterGain = parameters.masterGain[0];
 
     const snickDecay = Math.exp(-1 / (sr * 0.014));
@@ -510,9 +544,49 @@ class RevdTransmissionDrivetrainProcessor extends AudioWorkletProcessor {
         eventBus += relRes.bp * 0.28;
       }
 
-      const combined = drivetrainBus + eventBus;
+      // Paired ICE Engine Voice (for Mechanical / Automatic / DCT / CVT / AMT)
+      let engineBus = 0;
+      if (engineMix > 0.02) {
+        this.limiterPhase += 16.5 / sr;
+        if (this.limiterPhase >= 1) this.limiterPhase -= 1;
+        const cutGate = revLimiterCut > 0.5 && this.limiterPhase < 0.38 ? 0.14 : 1.0;
+
+        this.engPhase += (engineFiringHz * this.engStepJitter) / sr;
+        if (this.engPhase >= 1) {
+          this.engPhase -= 1;
+          this.engStepJitter = 1 + (this.rand() - 0.5) * 0.08;
+          this.engPulseAmp = 1 + (this.rand() - 0.5) * 0.18;
+        }
+
+        const ep = this.engPhase;
+        const blowdown = Math.sin(Math.min(1, ep * 2.5) * Math.PI) * Math.exp(-ep * 2.4) * this.engPulseAmp * cutGate;
+        this.engDc += (blowdown - this.engDc) * 0.0025;
+        const acCombust = blowdown - this.engDc;
+
+        const mufHz = 95 + inputNorm * 95 + engineThrottle * 35;
+        const thrHz = 210 + inputNorm * 380 + engineThrottle * 140;
+        const brkHz = 620 + inputNorm * 880 + engineThrottle * 240;
+
+        const eMuf = this.svfStep(this.svfEngMuf, acCombust, mufHz, 1.3, sr);
+        const eThr = this.svfStep(this.svfEngThroat, acCombust, thrHz, 1.5, sr);
+        const eBrk = this.svfStep(this.svfEngBark, acCombust * (0.35 + engineThrottle * 0.65), brkHz, 1.3, sr);
+        const eIn = this.svfStep(
+          this.svfEngIntake,
+          (pink * 0.65 + brownScaled * 0.35) * (0.08 + engineThrottle * 0.92),
+          320 + inputNorm * 720 + engineThrottle * 220,
+          1.2,
+          sr
+        );
+
+        const crankRumble = Math.sin(this.engPhase * Math.PI) * 0.22 * (0.5 + engineThrottle * 0.5);
+        engineBus =
+          (eMuf.lp * 0.68 + eMuf.bp * 0.42 + eThr.bp * (0.4 + engineThrottle * 0.45) + eBrk.bp * (0.28 + engineThrottle * 0.42) + eIn.bp * 0.48 + crankRumble) *
+          engineMix;
+      }
+
+      const combined = drivetrainBus * 0.72 + engineBus * 0.85 + eventBus;
       const warmed = Math.tanh(combined * 1.25);
-      this.postLp += (warmed - this.postLp) * 0.42;
+      this.postLp += (warmed - this.postLp) * 0.44;
       out[i] = this.postLp * masterGain;
     }
 
@@ -718,6 +792,10 @@ export class TransmissionAudioSynth {
       set('caseMidHz', dyn.caseMidDynamicHz, 0.03);
       set('oilChurnGain', dyn.oilChurnGain, 0.03);
       set('toothJitter', prof.toothJitter, 0.03);
+      set('engineMix', dyn.engineMix, 0.025);
+      set('engineFiringHz', dyn.engineFiringHz, 0.018);
+      set('engineThrottle', dyn.engineThrottle, 0.022);
+      set('revLimiterCut', dyn.revLimiterCut, 0.01);
       set('masterGain', dyn.masterGain, 0.025);
 
       this.masterGainNode.gain.setTargetAtTime(0.95, now, 0.035);

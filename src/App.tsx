@@ -22,7 +22,7 @@ import { EngineSelectorBar, isTechCompatible } from './components/EngineSelector
 import { TransmissionId } from './transmissions/catalog';
 import {
   createInitialTransmissionState,
-  stepTransmissionKinematics,
+  stepTransmissionWithDrivetrain,
   TransmissionSimState,
 } from './transmissions/kinematics';
 import { TransmissionAudioSynth } from './transmissions/audio';
@@ -229,7 +229,7 @@ export default function App() {
       setTxPlaying(false);
       setTxStateMap((prev) => {
         const current = prev[txId];
-        const stepped = stepTransmissionKinematics(
+        const stepped = stepTransmissionWithDrivetrain(
           current,
           dir * 0.04,
           txSpeedPreset.scale

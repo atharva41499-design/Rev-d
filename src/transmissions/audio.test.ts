@@ -80,7 +80,7 @@ test('Automatic, DCT, CVT, AMT, and EV Drive produce distinct mode-accurate audi
   amtSt.amtPhase = 'shifting';
   assert.ok(computeTransmissionAudioParams(amtSt, 'amt').coupling < 0.25);
 
-  // EV: high-speed motor + regen state flag
+  // EV: high-speed motor + regen state flag + zero combustion voice
   let evSt = createInitialTransmissionState('ev_drive');
   evSt.inputRpm = 12000;
   evSt.evRegen = true;
@@ -88,5 +88,19 @@ test('Automatic, DCT, CVT, AMT, and EV Drive produce distinct mode-accurate audi
   const evP = computeTransmissionAudioParams(evSt, 'ev_drive');
   assert.equal(evP.evMode, 1.0);
   assert.equal(evP.evRegen, 1.0);
+  assert.equal(evP.engineMix, 0);
   assert.ok(evP.evMotorHz > 300);
+
+  // Paired ICE voice responds to throttleLevel & engine RPM
+  const iceIdle = computeTransmissionAudioParams(
+    { ...createInitialTransmissionState('dct'), inputRpm: 900, throttleLevel: 0 },
+    'dct'
+  );
+  const icePull = computeTransmissionAudioParams(
+    { ...createInitialTransmissionState('dct'), inputRpm: 6000, throttleLevel: 1 },
+    'dct'
+  );
+  assert.ok(icePull.engineMix > 0.5);
+  assert.ok(icePull.engineFiringHz > iceIdle.engineFiringHz * 5);
+  assert.ok(icePull.engineThrottle > iceIdle.engineThrottle);
 });
