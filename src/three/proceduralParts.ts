@@ -276,35 +276,40 @@ export function createPistonCylinderUnit(
   const bigEndGeo = new THREE.CylinderGeometry(boreRadius * 0.24, boreRadius * 0.24, boreRadius * 0.34, 16);
   bigEndGeo.rotateX(Math.PI / 2);
   const bigEnd = new THREE.Mesh(bigEndGeo, mats.machinedSteel);
-  const beamGeo = new THREE.BoxGeometry(boreRadius * 0.16, rodLength, boreRadius * 0.18);
-  const beam = new THREE.Mesh(beamGeo, mats.machinedSteel);
-  beam.position.set(0, rodLength * 0.5, 0);
+  const beamFlangeGeo = new THREE.BoxGeometry(boreRadius * 0.18, rodLength, boreRadius * 0.2);
+  const beamFlange = new THREE.Mesh(beamFlangeGeo, mats.machinedSteel);
+  beamFlange.position.set(0, rodLength * 0.5, 0);
+  const beamWebGeo = new THREE.BoxGeometry(boreRadius * 0.08, rodLength * 0.72, boreRadius * 0.22);
+  const beamWeb = new THREE.Mesh(beamWebGeo, mats.darkBlock);
+  beamWeb.position.set(0, rodLength * 0.5, 0);
   const smallEndGeo = new THREE.CylinderGeometry(boreRadius * 0.15, boreRadius * 0.15, boreRadius * 0.32, 14);
   smallEndGeo.rotateX(Math.PI / 2);
   const smallEnd = new THREE.Mesh(smallEndGeo, mats.bronzeSynchro);
   smallEnd.position.set(0, rodLength, 0);
-  rodGroup.add(bigEnd, beam, smallEnd);
+  rodGroup.add(bigEnd, beamFlange, beamWeb, smallEnd);
   group.add(rodGroup);
 
-  // Forged Piston + Dual Compression Rings + Wrist Pin
+  // Forged Piston + Dual Compression Rings + Oil Ring + Wrist Pin
   const pistonGroup = new THREE.Group();
-  const crownGeo = new THREE.CylinderGeometry(boreRadius * 0.94, boreRadius * 0.94, pistonHeight, 24);
+  const crownGeo = new THREE.CylinderGeometry(boreRadius * 0.94, boreRadius * 0.92, pistonHeight, 24);
   const crown = new THREE.Mesh(crownGeo, mats.forgedPiston);
   crown.castShadow = true;
-  const ringGeo = new THREE.TorusGeometry(boreRadius * 0.945, boreRadius * 0.032, 8, 24);
+  const ringGeo = new THREE.TorusGeometry(boreRadius * 0.945, boreRadius * 0.03, 8, 24);
   ringGeo.rotateX(Math.PI / 2);
   const ring1 = new THREE.Mesh(ringGeo, mats.pistonRing);
-  ring1.position.y = pistonHeight * 0.28;
+  ring1.position.y = pistonHeight * 0.3;
   const ring2 = new THREE.Mesh(ringGeo, mats.pistonRing);
-  ring2.position.y = pistonHeight * 0.08;
+  ring2.position.y = pistonHeight * 0.14;
+  const oilRing = new THREE.Mesh(ringGeo, mats.darkBlock);
+  oilRing.position.y = -pistonHeight * 0.02;
   const wristPinGeo = new THREE.CylinderGeometry(boreRadius * 0.11, boreRadius * 0.11, boreRadius * 1.4, 12);
   wristPinGeo.rotateX(Math.PI / 2);
   const wristPin = new THREE.Mesh(wristPinGeo, mats.machinedSteel);
-  wristPin.position.y = -pistonHeight * 0.08;
-  pistonGroup.add(crown, ring1, ring2, wristPin);
+  wristPin.position.y = -pistonHeight * 0.14;
+  pistonGroup.add(crown, ring1, ring2, oilRing, wristPin);
   group.add(pistonGroup);
 
-  // Cutaway Translucent Honed Cylinder Liner
+  // Cutaway Translucent Honed Cylinder Liner + Machined Rim Collars
   const sleeveGeo = new THREE.CylinderGeometry(
     boreRadius * 1.06,
     boreRadius * 1.06,
@@ -316,6 +321,13 @@ export function createPistonCylinderUnit(
   const glassSleeve = new THREE.Mesh(sleeveGeo, mats.cutawayGlass);
   glassSleeve.position.y = sleeveBottomY + sleeveHeight * 0.5;
   glassSleeve.renderOrder = 2;
+  const collarGeo = new THREE.TorusGeometry(boreRadius * 1.065, boreRadius * 0.035, 8, 24);
+  collarGeo.rotateX(Math.PI / 2);
+  const topCollar = new THREE.Mesh(collarGeo, mats.honedBore);
+  topCollar.position.y = sleeveHeight * 0.5;
+  const botCollar = new THREE.Mesh(collarGeo, mats.honedBore);
+  botCollar.position.y = -sleeveHeight * 0.5;
+  glassSleeve.add(topCollar, botCollar);
   group.add(glassSleeve);
 
   // Dynamic Combustion Chamber Volume Mesh (stretches cleanly between piston crown top and deck)
@@ -334,6 +346,19 @@ export function createPistonCylinderUnit(
   headBlock.position.y = 0.22;
   headBlock.castShadow = true;
   headAssembly.add(headBlock);
+
+  const boltGeo = new THREE.CylinderGeometry(boreRadius * 0.075, boreRadius * 0.075, 0.1, 6);
+  const boltOffsets: [number, number][] = [
+    [-boreRadius * 0.9, -boreRadius * 0.8],
+    [boreRadius * 0.9, -boreRadius * 0.8],
+    [-boreRadius * 0.9, boreRadius * 0.8],
+    [boreRadius * 0.9, boreRadius * 0.8],
+  ];
+  for (const [bx, bz] of boltOffsets) {
+    const bolt = new THREE.Mesh(boltGeo, mats.machinedSteel);
+    bolt.position.set(bx, 0.44, bz);
+    headAssembly.add(bolt);
+  }
 
   let intakeValve: THREE.Group | null = null;
   let exhaustValve: THREE.Group | null = null;

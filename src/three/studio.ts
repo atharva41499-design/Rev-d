@@ -81,13 +81,29 @@ function createPlinthGridTexture(maxAniso: number): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#0D131F';
+    const cx = size / 2;
+    const cy = size / 2;
+    const radial = ctx.createRadialGradient(cx, cy, 12, cx, cy, size * 0.5);
+    radial.addColorStop(0, '#182234');
+    radial.addColorStop(0.62, '#101724');
+    radial.addColorStop(1, '#090d15');
+    ctx.fillStyle = radial;
     ctx.fillRect(0, 0, size, size);
 
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-    ctx.lineWidth = 1.5;
+    // Subtle concentric lathe rings
+    for (let r = 32; r < size * 0.48; r += 14) {
+      ctx.strokeStyle = r % 28 === 0 ? 'rgba(148, 163, 184, 0.14)' : 'rgba(148, 163, 184, 0.05)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Subtle orthogonal alignment lines
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.11)';
+    ctx.lineWidth = 1.25;
     const step = size / 8;
-    for (let i = 0; i <= 8; i++) {
+    for (let i = 1; i < 8; i++) {
       const p = i * step;
       ctx.beginPath();
       ctx.moveTo(p, 0);
@@ -100,10 +116,23 @@ function createPlinthGridTexture(maxAniso: number): THREE.CanvasTexture {
       ctx.stroke();
     }
 
-    ctx.strokeStyle = 'rgba(229, 169, 60, 0.22)';
-    ctx.lineWidth = 2;
+    // Degree tick dial near outer perimeter
+    for (let deg = 0; deg < 360; deg += 15) {
+      const a = (deg * Math.PI) / 180;
+      const rOuter = size * 0.455;
+      const rInner = deg % 45 === 0 ? size * 0.415 : size * 0.435;
+      ctx.strokeStyle = deg % 90 === 0 ? 'rgba(229, 169, 60, 0.45)' : 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = deg % 45 === 0 ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * rInner, cy + Math.sin(a) * rInner);
+      ctx.lineTo(cx + Math.cos(a) * rOuter, cy + Math.sin(a) * rOuter);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = 'rgba(229, 169, 60, 0.34)';
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.arc(size / 2, size / 2, size * 0.42, 0, Math.PI * 2);
+    ctx.arc(cx, cy, size * 0.415, 0, Math.PI * 2);
     ctx.stroke();
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -193,9 +222,13 @@ export function createThreeStudio(mountEl: HTMLElement): ThreeStudioContext {
   }
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight(0x7cc4ff, 1.15);
+  const rimLight = new THREE.DirectionalLight(0x7cc4ff, 1.25);
   rimLight.position.set(-6.0, 3.5, -5.5);
   scene.add(rimLight);
+
+  const underFill = new THREE.DirectionalLight(0x8bb8e8, 0.55);
+  underFill.position.set(1.5, -5.0, 4.5);
+  scene.add(underFill);
 
   // Grounding studio workshop turntable & soft contact shadow
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -206,8 +239,9 @@ export function createThreeStudio(mountEl: HTMLElement): ThreeStudioContext {
   const plinthGeo = new THREE.CylinderGeometry(4.4, 4.6, 0.14, 48);
   const plinthMat = new THREE.MeshStandardMaterial({
     map: plinthTex,
-    roughness: 0.78,
-    metalness: 0.18,
+    roughness: 0.56,
+    metalness: 0.48,
+    envMapIntensity: 0.9,
   });
   const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
   plinthMesh.position.y = -0.09;
